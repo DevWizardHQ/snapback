@@ -316,3 +316,9 @@ func (p *postgres) Drop(ctx context.Context, db string) error {
 func (p *postgres) Load(ctx context.Context, db string, r io.Reader) error {
 	return p.psql(ctx, db, r, io.Discard)
 }
+
+func (p *postgres) Tables(ctx context.Context, db string) ([]string, error) {
+	return p.query(ctx, db, `SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p') AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
+		AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e') ORDER BY 1;`)
+}

@@ -310,6 +310,32 @@ The first one is the main destination. When it fails, the backup fails. When onl
 a message, the exit code is `3`, and the next backup brings the missing copies there. Each destination can have its own
 counts, is pruned on its own, and a pinned backup is safe in all of them.
 
+### Try backups by themselves
+
+A backup is only worth something when it can be restored. Snapback can check that by itself, for example every Sunday:
+
+```bash
+sudo snapback job edit shop --test-schedule "0 5 * * 0"
+sudo snapback restore-test shop    # or try it now
+```
+
+It takes the newest complete backup, opens it, loads each database under a name of its own that starts with
+`snapback_test_`, looks whether every table is there, and removes it again. Your own databases are not touched. Files are
+read to the end. A SQLite file and a Redis snapshot are checked without a server. The scheduled events of MySQL are left
+out, so that none of them runs twice. When something is wrong you get a message, and the first screen and
+`snapback doctor` show it. When there is not enough disk space, the test is skipped, and you are told that too.
+
+A test takes about as much time and space as a restore, so choose a quiet hour. The database account needs the right to
+make databases. To keep the work away from your own server, give the job another one:
+
+```bash
+sudo snapback job edit shop --test-type mysql --test-host test.internal --test-user snapback
+```
+
+This server cannot open the backups of a job with a **key pair**. Its databases are therefore tried from the same dumps
+right after a backup, with the first backup that follows the time you chose. To test the stored backup itself, use
+`snapback restore-test shop --key-file FILE` where you have the key.
+
 ### Commands around a backup
 
 A job can run your own shell commands, for example to stop a program first or to tell a monitoring service:
@@ -374,6 +400,7 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `snapback unpin <job> <id>` | Let it be pruned again. |
 | `snapback prune [job]` | Show and delete the backups no retention rule keeps. |
 | `snapback restore [job]` | Restore databases and files. See [Restore](#restore). |
+| `snapback restore-test <job> [id]` | Load a backup for a try and remove it again. `--key-file` for a job with a key pair, `--destination` for a copy. See [Try backups](#try-backups-by-themselves). |
 
 | Flag | For | Meaning |
 |---|---|---|
@@ -439,6 +466,9 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `--new-password` | Make a new backup password (`edit` only). Older backups keep theirs. |
 | `--public-key age1...` | Use a key pair you already have. |
 | `--last`, `--daily`, `--weekly`, `--monthly`, `--yearly`, `--keep-all-days`, `--max-size-mb` | [Retention](#retention). |
+| `--test-schedule "0 5 * * 0"` | When to [try a backup](#try-backups-by-themselves). Empty means by hand only. |
+| `--test-type`, `--test-host`, `--test-port`, `--test-socket`, `--test-user`, `--test-container`, `--test-password-file` or `--test-password-stdin` | A separate server for these tests. |
+| `--no-test-server` | Test on the servers the databases come from again. |
 | `--run-before`, `--run-after-success`, `--run-after-failure`, `--run-always`, `--run-minutes` | [Commands](#commands-around-a-backup) around each backup. |
 | `--notify-success` | Send a message after good backups too. |
 
@@ -494,7 +524,7 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 <details>
 <summary><b>Exit codes and scripts</b></summary>
 
-`0` complete, `1` failed, `2` the command was not used correctly, `3` partial backup.
+`0` complete, `1` failed, `2` the command was not used correctly, `3` partial backup, a copy that failed, or a skipped restore test.
 
 Without a terminal Snapback never waits for an answer. It stops with exit code 2 and names the flag it needs.
 

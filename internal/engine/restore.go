@@ -440,7 +440,7 @@ func (e *Engine) roles(ctx context.Context, targets []*target, create bool) erro
 	var all []string
 	targets = slices.DeleteFunc(slices.Clone(targets), func(t *target) bool { return t.Folder != "" })
 	for _, t := range targets {
-		if t.meta.Type != "" && family(t.meta.Type) != family(t.kind) {
+		if t.meta.Type != "" && dbdump.Family(t.meta.Type) != dbdump.Family(t.kind) {
 			return fmt.Errorf("%s is a %s backup and cannot be loaded into %s", runner.Clean(t.Database), t.meta.Type, t.kind)
 		}
 		roles, err := t.driver.MissingRoles(ctx, t.meta)
@@ -510,13 +510,6 @@ func (e *Engine) saveDump(t *target) (string, error) {
 		return "", err
 	}
 	return out.Name(), nil
-}
-
-func family(kind string) string {
-	if kind == "mariadb" {
-		return "mysql"
-	}
-	return kind
 }
 
 func (e *Engine) restoreDatabase(ctx context.Context, t *target, noSafety bool, work string, d *DBResult) {

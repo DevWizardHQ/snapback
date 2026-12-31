@@ -144,6 +144,17 @@ func (s server) database(t *testing.T) string {
 	return name
 }
 
+func (s server) noTestLeft(t *testing.T) {
+	t.Helper()
+	query := "SELECT schema_name FROM information_schema.schemata"
+	if s.postgres() {
+		query = "SELECT datname FROM pg_database"
+	}
+	if all := s.sql(t, "", query); strings.Contains(all, "snapback_test_") {
+		t.Errorf("left behind: %s", all)
+	}
+}
+
 func (s server) rows(t *testing.T, db string) string {
 	t.Helper()
 	return s.sql(t, db, "SELECT id, title FROM items ORDER BY id")
@@ -307,13 +318,18 @@ func TestFullCycle(t *testing.T) {
 					m.addJob(s, db, files, "--backup-password-file", m.secret(backupPassword))
 				} else {
 					private, public := keyPair(t)
-					m.addJob(s, db, files, "--public-key", public)
+					m.addJob(s, db, files, "--public-key", public, "--test-schedule", "0 0 * * *")
 					unlock = []string{"--key-file", m.secret(private)}
 				}
 				m.ok("test")
 				m.ok("backup")
 				id := m.backups()[0]
 				m.ok("verify", "shop", id)
+				if _, text := m.run("doctor"); mode == "key" && !strings.Contains(text, "was good") {
+					t.Errorf("the backup was not tried: %s", text)
+				}
+				m.ok(append([]string{"restore-test", "shop"}, unlock...)...)
+				s.noTestLeft(t)
 				restore := append([]string{"restore", "shop", "--yes"}, unlock...)
 				out := filepath.Join(m.home, "out")
 				m.ok(append(restore, "--db", db+":"+db+"_copy", "--files", files, "--to", out)...)

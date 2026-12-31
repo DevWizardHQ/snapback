@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto/md5"
 	"crypto/rand"
@@ -206,6 +207,9 @@ type memDB struct {
 	size      int64
 	noCreate  bool
 	missing   []string
+	tables    map[string][]string
+	fallback  []string // the tables of every test database
+	kind      string
 	hidden    []string
 	conns     []dbdump.Conn
 	beforeRun func(op, db string)
@@ -242,7 +246,13 @@ func (d *memDB) Inspect(_ context.Context, db string) (archive.DBMeta, error) {
 	if _, ok := d.data[db]; !ok {
 		return archive.DBMeta{}, fmt.Errorf("database %q does not exist", db)
 	}
-	return archive.DBMeta{Name: db, Type: "mysql", Charset: "utf8mb4", Owner: "owner-of-" + db}, nil
+	return archive.DBMeta{Name: db, Type: cmp.Or(d.kind, "mysql"), Charset: "utf8mb4", Owner: "owner-of-" + db}, nil
+}
+func (d *memDB) Tables(_ context.Context, db string) ([]string, error) {
+	if strings.HasPrefix(db, TestPrefix) {
+		return d.fallback, nil
+	}
+	return d.tables[db], nil
 }
 func (d *memDB) Dump(ctx context.Context, db string, w io.Writer) error {
 	if err := d.run(ctx, "dump", db); err != nil {

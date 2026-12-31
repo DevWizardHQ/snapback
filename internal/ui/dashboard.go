@@ -16,6 +16,7 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/manifest"
+	"github.com/DevWizardHQ/snapback/internal/state"
 )
 
 var refresh = 30 * time.Second
@@ -326,6 +327,9 @@ func (d *dashboard) problem() string {
 			out = append(out, "copy to "+name+": "+s.Last.FailedCopies[name])
 		}
 	}
+	if s.Test != nil && s.Test.Result != state.TestGood {
+		out = append(out, "restore test of "+when(s.Test.Started, d.u.now())+" "+s.Test.Result+": "+s.Test.Error)
+	}
 	if k := d.u.kept[s.Name]; k.err != nil {
 		out = append(out, "storage: "+d.u.text(k.err))
 	}
@@ -363,7 +367,8 @@ func (d *dashboard) view(width, height int) string {
 		if s.Job.Enabled {
 			seen++
 		}
-		if s.Overdue || s.Job.Enabled && s.Last != nil && (s.Last.Result != manifest.Complete || len(s.Last.FailedCopies) > 0) {
+		if s.Overdue || s.Job.Enabled && s.Last != nil && (s.Last.Result != manifest.Complete || len(s.Last.FailedCopies) > 0) ||
+			s.Job.Enabled && s.Test != nil && s.Test.Result == state.TestFailed {
 			failed++
 		}
 	}

@@ -207,6 +207,7 @@ func (f *FakeDB) Size(context.Context, string) (int64, error) { return max(f.Byt
 func (f *FakeDB) Inspect(_ context.Context, db string) (archive.DBMeta, error) {
 	return archive.DBMeta{Name: db, Type: cmp.Or(f.Conn.Type, "mysql")}, nil
 }
+func (f *FakeDB) Tables(context.Context, string) ([]string, error) { return nil, nil }
 func (f *FakeDB) Dump(ctx context.Context, db string, w io.Writer) error {
 	_, err := io.WriteString(w, f.Data[db])
 	return errors.Join(err, f.call(ctx, "dump "+db))

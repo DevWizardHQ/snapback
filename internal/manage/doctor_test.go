@@ -171,3 +171,25 @@ func TestDoctorChangesNoSettings(t *testing.T) {
 		t.Error("doctor changed something")
 	}
 }
+
+func TestDoctorReadsRestoreTests(t *testing.T) {
+	_, m := healthy(t)
+	at := noon.Add(-10 * time.Hour)
+	must(t, m.Eng.Store.Update(func(c *config.Config, _ *config.Secrets) error {
+		j := c.Jobs["shop"]
+		j.Test.Schedule, j.Since = "0 5 * * *", at
+		c.Jobs["shop"] = j
+		return nil
+	}))
+	record := func(result, text string) {
+		must(t, state.RecordTest(m.Eng.Paths, "shop", state.Test{ID: "x", Result: result, Error: text, Started: at}))
+	}
+	record(state.TestGood, "")
+	finds(t, doctor(m), Fine, "job shop", "restore test", "")
+	finds(t, doctor(m), Warning, "job shop", "did not run when it should have", "restore-test shop")
+	at = noon.Add(-time.Hour)
+	record(state.TestSkipped, "no room")
+	finds(t, doctor(m), Warning, "job shop", "skipped: no room", "restore-test shop")
+	record(state.TestFailed, "bad row")
+	finds(t, doctor(m), Bad, "job shop", "failed: bad row", "restore-test shop")
+}

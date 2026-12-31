@@ -64,9 +64,19 @@ type Job struct {
 	Retention     Retention  `toml:"retention"`
 	// CopyRetention holds the rules of other destinations that differ from Retention.
 	CopyRetention map[string]Retention `toml:"copy_retention,omitempty"`
-	Since         time.Time            `toml:"since,omitempty"` // when it was last enabled or its schedule changed
+	Since         time.Time            `toml:"since,omitempty"` // when it was last enabled or a schedule changed
 	Commands      Commands             `toml:"commands,omitempty"`
+	Test          RestoreTest          `toml:"test,omitempty"`
 	Sources       []Source             `toml:"sources"`
+}
+
+// TestServer stands for the name of a source in the secrets and the state of a restore test.
+const TestServer = ".test"
+
+// RestoreTest says when a backup is loaded for a try, and where.
+type RestoreTest struct {
+	Schedule string  `toml:"schedule,omitempty"`
+	Server   *Source `toml:"server,omitempty"` // nil is the server the backup came from
 }
 
 // Commands run around a backup, in the shell of the system.

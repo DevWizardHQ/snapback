@@ -52,6 +52,9 @@ func (m *Manager) SaveJob(ctx context.Context, name string, ch JobChange, isNew 
 		}
 		for key := range s.Databases {
 			job, source, _ := strings.Cut(key, "/")
+			if source == config.TestServer && ch.Job.Test.Server != nil {
+				continue
+			}
 			if job == name && !slices.ContainsFunc(ch.Job.Sources, func(s config.Source) bool { return s.Name == source }) {
 				delete(s.Databases, key)
 			}
@@ -88,7 +91,7 @@ func (m *Manager) changeJob(name string, f func(*config.Job) error) error {
 }
 
 func (m *Manager) since(old, now config.Job) time.Time {
-	if now.Enabled && (!old.Enabled || old.Schedule != now.Schedule) {
+	if now.Enabled && (!old.Enabled || old.Schedule != now.Schedule || old.Test.Schedule != now.Test.Schedule) {
 		return m.Eng.Now().UTC().Truncate(time.Second)
 	}
 	return old.Since

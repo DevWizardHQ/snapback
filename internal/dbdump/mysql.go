@@ -229,3 +229,7 @@ func (m *mysql) Load(ctx context.Context, db string, r io.Reader) error {
 }
 
 func (m *mysql) Settings(context.Context, string, archive.DBMeta) error { return nil }
+
+func (m *mysql) Tables(ctx context.Context, db string) ([]string, error) {
+	return m.query(ctx, "SELECT table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = "+m.text(db)+" ORDER BY table_name")
+}

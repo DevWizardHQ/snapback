@@ -19,6 +19,7 @@ type dbKind struct {
 	Type         string
 	Container    string
 	Client       string              // what this server needs to reach it
+	tests        bool                // only servers that can take a test database
 	found        *[]dbdump.Container // a pointer, so that looking does not count as a change of the form
 }
 
@@ -37,19 +38,24 @@ func (k *dbKind) page(u *env, skip func() bool) page {
 	return page{title: "Database", skip: skip, busy: "Looking for containers…", fields: one(func() huh.Field {
 		var options []huh.Option[string]
 		for _, kind := range []string{"mysql", "mariadb", "postgresql", "mongodb", "redis", "sqlite"} {
-			options = append(options, huh.NewOption(kindNames[kind], kind))
+			if !k.tests || kind != "redis" && kind != "sqlite" {
+				options = append(options, huh.NewOption(kindNames[kind], kind))
+			}
 		}
 		if k.Container != "" || u.m.HasDocker() {
 			options = append(options, huh.NewOption("One in a Docker container", dbdump.Docker))
 		}
 		return pick("What kind of database?", "", &k.Answer, options...)
 	}), check: func() job {
-		answer, now := k.Answer, dbdump.Container{Name: k.Container, Type: k.Type}
+		answer, now, tests := k.Answer, dbdump.Container{Name: k.Container, Type: k.Type}, k.tests
 		return func(ctx context.Context) (func(), error) {
 			if answer != dbdump.Docker {
 				return func() { k.set(answer, "") }, nil
 			}
 			all, err := u.m.Containers(ctx)
+			if tests {
+				all = slices.DeleteFunc(all, func(c dbdump.Container) bool { return c.Type == "redis" })
+			}
 			if now.Name != "" && !slices.ContainsFunc(all, func(c dbdump.Container) bool { return c.Name == now.Name }) {
 				all, err = append(all, now), nil
 			}

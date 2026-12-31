@@ -181,6 +181,20 @@ func (m *Manager) lookAtJobs(ctx context.Context, add adder) {
 		default:
 			add(Fine, name, "the last backup, of "+timeText(s.Last)+", is complete", "")
 		}
+		if t := s.Test; t != nil {
+			at := t.Started.Local().Format("2006-01-02 15:04")
+			switch t.Result {
+			case state.TestFailed:
+				add(Bad, name, "the restore test of "+at+" failed: "+t.Error, m.Typed("restore-test "+s.Name))
+			case state.TestSkipped:
+				add(Warning, name, "the restore test of "+at+" was skipped: "+t.Error, m.Typed("restore-test "+s.Name))
+			default:
+				add(Fine, name, "the restore test of "+at+" was good", "")
+			}
+		}
+		if s.TestLate(now) {
+			add(Warning, name, "its restore test did not run when it should have", m.Typed("restore-test "+s.Name))
+		}
 		for _, c := range m.Eng.TestJob(ctx, s.Name) {
 			if c.Err != nil {
 				add(Bad, s.Name+": "+c.Name, c.Err.Error(), "")

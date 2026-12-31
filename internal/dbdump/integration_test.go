@@ -40,6 +40,23 @@ func open(t *testing.T, c Conn) Driver {
 	return d
 }
 
+func sameTables(t *testing.T, d Driver, from, to string) {
+	t.Helper()
+	want, err := d.Tables(ctx, from)
+	noErr(t, err)
+	got, err := d.Tables(ctx, to)
+	noErr(t, err)
+	if !slices.Equal(want, got) {
+		t.Errorf("the tables are %q, not %q", got, want)
+	}
+	switch d.(type) {
+	case *mysql, *postgres, *mongo:
+		if len(got) == 0 {
+			t.Error("no tables were found")
+		}
+	}
+}
+
 func roundTrip(t *testing.T, d Driver, from, to string, fingerprint func(db string) string) archive.DBMeta {
 	t.Helper()
 	meta, err := d.Inspect(ctx, from)
@@ -49,6 +66,7 @@ func roundTrip(t *testing.T, d Driver, from, to string, fingerprint func(db stri
 	noErr(t, d.Create(ctx, to, meta))
 	noErr(t, d.Load(ctx, to, &dump))
 	noErr(t, d.Settings(ctx, to, meta))
+	sameTables(t, d, from, to)
 	want, got := fingerprint(from), fingerprint(to)
 	if want == "" || got != want {
 		t.Errorf("restored data differs\nwant %s\ngot  %s", want, got)
@@ -120,6 +138,17 @@ INSERT INTO item (name) VALUES ('after trigger');
 				return strings.Join(out, "\n")
 			}
 			meta := roundTrip(t, d, srcDB, dstDB, fingerprint)
+			var dump bytes.Buffer
+			noErr(t, d.Dump(ctx, srcDB, &dump))
+			noErr(t, d.Drop(ctx, dstDB))
+			noErr(t, d.Create(ctx, dstDB, meta))
+			noErr(t, d.Load(ctx, dstDB, WithoutEvents(&dump)))
+			sameTables(t, d, srcDB, dstDB)
+			for table, want := range map[string]string{"events WHERE event_schema": "0", "routines WHERE routine_schema": "1"} {
+				if rows, err := m.query(ctx, "SELECT COUNT(*) FROM information_schema."+table+" = "+m.text(dstDB)); err != nil || rows[0] != want {
+					t.Errorf("%s: %v, %v", table, rows, err)
+				}
+			}
 			if meta.Collation != "utf8mb4_unicode_ci" {
 				t.Errorf("got %+v", meta)
 			}

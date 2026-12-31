@@ -30,6 +30,8 @@ type Driver interface {
 	List(ctx context.Context) ([]string, error)
 	Size(ctx context.Context, db string) (int64, error)
 	Inspect(ctx context.Context, db string) (archive.DBMeta, error)
+	// Tables names what a dump must hold, or nothing when the dump proves itself.
+	Tables(ctx context.Context, db string) ([]string, error)
 	Dump(ctx context.Context, db string, w io.Writer) error
 	Exists(ctx context.Context, db string) (bool, error)
 	CanCreate(ctx context.Context, db string) (bool, error)

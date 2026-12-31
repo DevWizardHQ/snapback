@@ -20,9 +20,9 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/storage"
 )
 
-// incomplete means that there is a backup, but not all of it or not everywhere.
+// incomplete means that there is a backup, but not all of it or not everywhere, or that it could not be tested.
 func incomplete(err error) bool {
-	return errors.Is(err, engine.ErrPartial) || errors.Is(err, engine.ErrCopy)
+	return errors.Is(err, engine.ErrPartial) || errors.Is(err, engine.ErrCopy) || errors.Is(err, engine.ErrTestSkipped)
 }
 
 func timeText(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }

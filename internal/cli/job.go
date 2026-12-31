@@ -37,6 +37,10 @@ type jobFlags struct {
 	retention                config.Retention
 	notifySuccess            bool
 	commands                 config.Commands
+	testSchedule             string
+	testServer               config.Source
+	noTestServer             bool
+	testPassword             *secretFlags
 	password, backupPassword *secretFlags
 }
 
@@ -78,6 +82,15 @@ func (f *jobFlags) add(c *cobra.Command) {
 	fl.StringVar(&f.commands.Failure, "run-after-failure", "", "shell command to run after a failed or partial backup")
 	fl.StringVar(&f.commands.Always, "run-always", "", "shell command to run after every backup, last of all")
 	fl.IntVar(&f.commands.Minutes, "run-minutes", 0, fmt.Sprintf("time limit of each command; 0 means %d minutes", config.DefaultMinutes))
+	fl.StringVar(&f.testSchedule, "test-schedule", "", "cron expression for loading the newest backup as a try; empty means by hand only")
+	fl.StringVar(&f.testServer.Type, "test-type", "", "type of a separate test server: mysql, mariadb, postgresql or mongodb")
+	fl.StringVar(&f.testServer.Host, "test-host", "localhost", "host of the test server")
+	fl.IntVar(&f.testServer.Port, "test-port", 0, "port of the test server")
+	fl.StringVar(&f.testServer.Socket, "test-socket", "", "socket of the test server")
+	fl.StringVar(&f.testServer.User, "test-user", "", "user on the test server")
+	fl.StringVar(&f.testServer.Container, "test-container", "", "Docker container the test server runs in")
+	f.testPassword = (&secretFlags{name: "test-password", what: "password for the test server"}).add(c)
+	fl.BoolVar(&f.noTestServer, "no-test-server", false, "test on the servers the databases come from")
 	fl.BoolVar(&f.notifySuccess, "notify-success", false, "notify after good backups too")
 }
 
@@ -239,6 +252,9 @@ func (a *app) jobSave(ctx context.Context, name string, f *jobFlags, isNew bool)
 	if err := a.sourcePassword(ctx, name, f, &ch, sec); err != nil {
 		return err
 	}
+	if err := a.testServer(ctx, name, f, &ch, sec); err != nil {
+		return err
+	}
 	if err := a.encryption(ctx, f, &ch, isNew); err != nil {
 		return err
 	}
@@ -305,7 +321,7 @@ func (f *jobFlags) applySources(j *config.Job) error {
 		if kind == "" {
 			return usage("a new database source needs --type %s", databaseTypes)
 		}
-		if family(kind) != family(s.Type) {
+		if dbdump.Family(kind) != dbdump.Family(s.Type) {
 			if s.Type != "" && f.source == "" {
 				return usage("source %s is %s, not %s; use --source NEW_NAME to add another one, or --source %s to change this one", s.Name, s.Type, kind, s.Name)
 			}
@@ -349,13 +365,6 @@ func (f *jobFlags) applySources(j *config.Job) error {
 		return usage("say what to back up: --type and --database for a database, --path for files")
 	}
 	return nil
-}
-
-func family(kind string) string {
-	if kind == "mariadb" {
-		return "mysql"
-	}
-	return kind
 }
 
 // pick finds the source the flags are about, or adds a new one.
@@ -407,6 +416,7 @@ func (f *jobFlags) applyRest(a *app, c config.Config, j *config.Job) error {
 		}
 	}
 	set(f, "schedule", &j.Schedule, f.schedule)
+	set(f, "test-schedule", &j.Test.Schedule, f.testSchedule)
 	run, given := &j.Commands, f.commands
 	set(f, "run-before", &run.Before, given.Before)
 	set(f, "run-after-success", &run.Success, given.Success)
@@ -464,6 +474,44 @@ func (a *app) sourcePassword(ctx context.Context, job string, f *jobFlags, ch *c
 	}
 	text, err := f.password.get(ctx, a)
 	ch.DBPasswords[f.dbSource] = text
+	return err
+}
+
+var testFlags = []string{"test-type", "test-host", "test-port", "test-socket", "test-user", "test-container", "test-password-file", "test-password-stdin"}
+
+func (a *app) testServer(ctx context.Context, job string, f *jobFlags, ch *change, sec config.Secrets) error {
+	given := f.changed(testFlags...)
+	switch {
+	case f.noTestServer && given:
+		return usage("--no-test-server goes without the other --test flags of a server")
+	case f.noTestServer:
+		ch.Job.Test.Server = nil
+	}
+	if !given {
+		return nil
+	}
+	s := config.Source{Name: "test", Host: f.testServer.Host}
+	if ch.Job.Test.Server != nil {
+		s = *ch.Job.Test.Server
+	} else if f.testServer.Type == "" {
+		return usage("a test server needs --test-type")
+	}
+	from := f.testServer
+	set(f, "test-type", &s.Type, from.Type)
+	set(f, "test-host", &s.Host, from.Host)
+	set(f, "test-port", &s.Port, from.Port)
+	set(f, "test-socket", &s.Socket, from.Socket)
+	set(f, "test-user", &s.User, from.User)
+	if f.changed("test-container") {
+		s.Container, s.Host, s.Port, s.Socket = from.Container, "", 0, ""
+	}
+	ch.Job.Test.Server = &s
+	_, saved := sec.Databases[job+"/"+config.TestServer]
+	if !f.testPassword.given() && (saved || s.User == "") {
+		return nil
+	}
+	text, err := f.testPassword.get(ctx, a)
+	ch.DBPasswords[config.TestServer] = text
 	return err
 }
 

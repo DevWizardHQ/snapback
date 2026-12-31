@@ -262,3 +262,5 @@ func (s *sqlite) Check(ctx context.Context, db string) error {
 }
 
 func (s *sqlite) Settings(context.Context, string, archive.DBMeta) error { return nil }
+
+func (s *sqlite) Tables(context.Context, string) ([]string, error) { return nil, nil }

@@ -176,6 +176,9 @@ func (c Config) validateJob(j Job) error {
 	if c := j.Commands; strings.ContainsRune(c.Before+c.Success+c.Failure+c.Always, 0) {
 		return errors.New("commands: a command has a character that is not text")
 	}
+	if err := j.validateTest(); err != nil {
+		return fmt.Errorf("restore test: %w", err)
+	}
 	if j.Schedule != "" {
 		if _, err := ParseSchedule(j.Schedule); err != nil {
 			return err
@@ -191,6 +194,28 @@ func (c Config) validateJob(j Job) error {
 		return fmt.Errorf("encryption mode %q: use \"password\" or \"key\"", j.Encryption.Mode)
 	}
 	return j.Retention.Validate()
+}
+
+func (j Job) validateTest() error {
+	if j.Test.Schedule != "" {
+		if _, err := ParseSchedule(j.Test.Schedule); err != nil {
+			return err
+		}
+		if j.Encryption.Mode == "key" && !slices.ContainsFunc(j.Sources, func(s Source) bool { return !s.IsFiles() }) {
+			return errors.New("without the private key only databases can be tested on a schedule, and this job has none")
+		}
+	}
+	s := j.Test.Server
+	if s == nil {
+		return nil
+	}
+	if !slices.Contains([]string{"mysql", "mariadb", "postgresql", "mongodb"}, s.Type) {
+		return fmt.Errorf("a test server cannot be of type %q", s.Type)
+	}
+	if s.Container != "" && !containerRule.MatchString(s.Container) {
+		return fmt.Errorf("container %q is not a valid name", s.Container)
+	}
+	return nil
 }
 
 func (s Source) validate() error {

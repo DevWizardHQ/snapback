@@ -476,3 +476,5 @@ func (r *redis) tidy(ctx context.Context, p *redisPlan, files []redisFile) {
 	}
 	_ = r.run.Run(ctx, runner.Cmd{Name: "find", Args: append(slices.Clip(args), "-delete"), Stdout: io.Discard})
 }
+
+func (r *redis) Tables(context.Context, string) ([]string, error) { return nil, nil }

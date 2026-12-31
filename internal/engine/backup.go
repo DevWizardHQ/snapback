@@ -62,8 +62,10 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 	var m manifest.Manifest
 	var skipped int
 	var failed map[string]string
+	held := heldBackup{clean: func() {}}
+	defer func() { held.clean() }()
 	if err = around.before(ctx); err == nil {
-		m, skipped, failed, err = e.backup(ctx, c, sec, job, o)
+		m, skipped, failed, err = e.backup(ctx, c, sec, job, o, &held)
 	}
 	err = e.safe(err)
 	switch {
@@ -108,6 +110,12 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 			after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
 			defer cancel()
 			e.notify(after, c, sec, job, "warning", warning)
+		}
+	}
+	if len(held.dumps) > 0 && ctx.Err() == nil {
+		t := state.Test{ID: m.ID, Started: e.Now()}
+		if _, terr := e.finishTest(ctx, c, sec, job, t, e.tryDumps(ctx, c, sec, job, held.work, held.dumps)); terr != nil {
+			e.step("warning", "the backup is good, but its restore test failed: "+terr.Error())
 		}
 	}
 	return m, err
@@ -191,13 +199,15 @@ type backupRun struct {
 	m       manifest.Manifest
 	md5     string
 	exclude []string
+	need    int64 // what the backup takes at most
+	keep    bool  // the dumps stay in the work folder for a restore test
 }
 
 func (b *backupRun) miss(source, name string, err error) {
 	b.m.Missing = append(b.m.Missing, manifest.Failure{Source: source, Name: name, Reason: b.Redactor.String(err.Error())})
 }
 
-func (e *Engine) backup(ctx context.Context, c config.Config, sec config.Secrets, job string, o BackupOptions) (_ manifest.Manifest, skipped int, failed map[string]string, _ error) {
+func (e *Engine) backup(ctx context.Context, c config.Config, sec config.Secrets, job string, o BackupOptions, held *heldBackup) (_ manifest.Manifest, skipped int, failed map[string]string, _ error) {
 	j := c.Jobs[job]
 	started := e.Now()
 	b := &backupRun{Engine: e, sec: sec, m: manifest.Manifest{
@@ -218,8 +228,7 @@ func (e *Engine) backup(ctx context.Context, c config.Config, sec config.Secrets
 	if err != nil {
 		return fail(fmt.Errorf("work folder: %w", err))
 	}
-	defer cleanup()
-	b.work = work
+	held.clean, held.work, b.work = cleanup, work, work
 
 	lock, err := locker(j, sec, job)
 	if err != nil {
@@ -257,6 +266,7 @@ func (e *Engine) backup(ctx context.Context, c config.Config, sec config.Secrets
 	if err != nil {
 		return fail(err)
 	}
+	b.keep = b.testDue(j, job) && len(dumps) > 0 && b.roomToKeep(ctx, c, job, dumps)
 	if err := b.archive(ctx, lock, dumps, meta, files); err != nil {
 		return fail(err)
 	}
@@ -270,7 +280,13 @@ func (e *Engine) backup(ctx context.Context, c config.Config, sec config.Secrets
 	if err := b.upload(ctx, store, storage.Dir(c.Server, job)+"/"); err != nil {
 		return fail(err)
 	}
-	return b.m, skipped, b.copies(ctx, c, job), nil
+	failed = b.copies(ctx, c, job)
+	if b.keep {
+		for i, d := range dumps {
+			held.dumps = append(held.dumps, testDump{meta: meta.Databases[i], file: d.file})
+		}
+	}
+	return b.m, skipped, failed, nil
 }
 
 func (b *backupRun) databases(ctx context.Context, job string, s config.Source) []dump {
@@ -285,6 +301,7 @@ func (b *backupRun) databases(ctx context.Context, job string, s config.Source) 
 	}
 	if err == nil && s.All {
 		names, err = drv.List(ctx)
+		names = slices.DeleteFunc(names, func(n string) bool { return strings.HasPrefix(n, TestPrefix) })
 		if err == nil && len(names) == 0 {
 			err = errors.New("no databases found")
 		}
@@ -321,6 +338,7 @@ func (b *backupRun) disk(ctx context.Context, dumps []dump, files []config.Sourc
 			need += treeSize(ctx, p, ex)
 		}
 	}
+	b.need = need
 	if err := needSpace(filepath.Dir(b.work), need, "the backup"); err != nil {
 		return err
 	}
@@ -358,11 +376,14 @@ func treeSize(ctx context.Context, path string, ex archive.Excluder) (total int6
 func (b *backupRun) dump(ctx context.Context, all []dump) ([]dump, archive.Meta, error) {
 	var good []dump
 	var meta archive.Meta
+	room := tableBytes
 	for i, d := range all {
 		b.progress("dump", d.name)(int64(i), int64(len(all)))
 		d.file = filepath.Join(b.work, strconv.Itoa(i)+".sql")
 		m, err := d.driver.Inspect(ctx, d.name)
+		var tables []string
 		if err == nil {
+			tables = tablesOf(ctx, d, room)
 			err = dumpFile(ctx, d)
 		}
 		if ctx.Err() != nil {
@@ -372,6 +393,13 @@ func (b *backupRun) dump(ctx context.Context, all []dump) ([]dump, archive.Meta,
 			_ = os.Remove(d.file)
 			b.miss(d.source.Name, d.name, err)
 			continue
+		}
+		if len(tables) > 0 {
+			still := tablesOf(ctx, d, room)
+			m.Tables = slices.DeleteFunc(tables, func(t string) bool { return !slices.Contains(still, t) })
+			for _, t := range m.Tables {
+				room -= len(t)
+			}
 		}
 		m.Source, m.Name = d.source.Name, d.name
 		meta.Databases = append(meta.Databases, m)
@@ -407,8 +435,10 @@ func (b *backupRun) archive(ctx context.Context, lock crypt.Locker, dumps []dump
 			if err := w.AddDump(d.source.Name, d.name, d.file); err != nil {
 				return err
 			}
-			if err := os.Remove(d.file); err != nil {
-				return err
+			if !b.keep {
+				if err := os.Remove(d.file); err != nil {
+					return err
+				}
 			}
 			b.m.Databases = append(b.m.Databases, manifest.Item{Source: d.source.Name, Name: d.name, Size: size, Type: d.source.Type})
 		}

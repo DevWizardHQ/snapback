@@ -32,6 +32,7 @@ func TestSQLite(t *testing.T) {
 	m.ok("job", "add", "notes", "--type", "sqlite", "--database", db, "--backup-password-file", m.secret(backupPassword))
 	m.ok("test")
 	m.ok("backup")
+	m.ok("restore-test", "notes")
 	out(t, "sqlite3", db, "DELETE FROM item")
 	folder := t.TempDir()
 	m.ok("restore", "notes", "--db", db, "--db-to", folder, "--yes")
@@ -67,6 +68,10 @@ func TestMongoDB(t *testing.T) {
 	m.ok(add...)
 	m.ok("test")
 	m.ok("backup")
+	m.ok("restore-test", "shop")
+	if left := mongosh("admin", "print(db.getMongo().getDBNames())"); strings.Contains(left, "snapback_test_") {
+		t.Errorf("left behind: %s", left)
+	}
 	mongosh(db, "db.item.deleteMany({}); db.later.insertOne({})")
 	m.ok("restore", "shop", "--db", db+":"+db+"_copy", "--yes")
 	m.ok("restore", "shop", "--db", db, "--overwrite", "--yes")
