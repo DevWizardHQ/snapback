@@ -163,3 +163,32 @@ func TestOtherServersJobIsReadOnly(t *testing.T) {
 		t.Errorf("a key did something:\n%s", u.screen())
 	}
 }
+
+func TestDetailsActionsRepeat(t *testing.T) {
+	w := testkit.New(t)
+	setUp(t, w)
+	u := newUI(t, w).wait("shop")
+	backup(t, u, "shop")
+	u.press("enter").wait("complete").press("enter").wait("Databases")
+	for range 2 {
+		u.press("r").wait("What should be restored?").press("esc").wait("Databases")
+	}
+	for range 2 {
+		before := w.Store.Count("download")
+		u.press("v").wait("is intact")
+		if w.Store.Count("download") == before {
+			t.Error("the backup was not read again")
+		}
+		u.press("enter").wait("Databases")
+	}
+}
+
+func TestLongMessageKeepsRunning(t *testing.T) {
+	w := testkit.New(t)
+	setUp(t, w)
+	u := newUI(t, w).wait("shop")
+	backup(t, u, "shop")
+	u.press("enter").wait("complete")
+	w.BreakStorage(errors.New(strings.Repeat("some words ", 300)))
+	u.press("space").wait("some words", "…").press("esc").wait("KEPT")
+}

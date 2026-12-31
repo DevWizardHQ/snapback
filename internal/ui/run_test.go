@@ -164,3 +164,13 @@ func TestStepsAreGrouped(t *testing.T) {
 		t.Errorf("got\n%s", text)
 	}
 }
+
+func TestTwoKeysStartOneBackup(t *testing.T) {
+	w := testkit.New(t)
+	setUp(t, w)
+	u := newUI(t, w).wait("shop")
+	u.typeText("bb").wait("complete backup").press("enter").wait("KEPT")
+	if n := w.DB.Count("dump"); n != 1 {
+		t.Errorf("%d dumps", n)
+	}
+}

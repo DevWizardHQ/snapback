@@ -247,7 +247,9 @@ func (s *others) Init() (cmd tea.Cmd) {
 	if s.restored != "" && s.changes != s.u.changes {
 		server := s.restored
 		s.restored = ""
-		return s.adopt(server)
+		if c, _, _, err := s.u.m.Settings(); err == nil && c.Server.Name == "" {
+			return s.adopt(server)
+		}
 	}
 	if s.read {
 		return nil
@@ -267,12 +269,14 @@ func (s *others) adopt(server string) tea.Cmd {
 			return done + folder, err
 		}, goOn())
 	}
+	text := "Is " + server + " gone for good? Then this server can continue its backups. Two servers with one folder would delete each other's backups."
 	no := set("This server is ", func(c *config.Config) error { return engine.SetupIdentity(c, manage.HostName()) })
 	if c.Server.Name != "" {
 		no = nil
+		text += " The earlier backups of this server stay in " + storage.ServerDir(c.Server) + ", and are no longer listed or pruned."
 	}
 	return func() tea.Msg {
-		return question{text: "Is " + server + " gone for good? Then this server can continue its backups. Two servers with one folder would delete each other's backups.",
+		return question{text: text,
 			choices: []choice{
 				{"y", "It is gone, continue as it", set("This server continues ", func(c *config.Config) error { return engine.Adopt(c, server) })},
 				{"n", "No, use an own folder", no},
@@ -342,6 +346,7 @@ func newTakeOver(u *env, in *manage.V1) screen {
 		c, _, _, _ := u.m.Settings()
 		j = c.Jobs[v1.JobName]
 	}
+	old := j
 	f := readJob(u, v1.JobName, j)
 	unplanned := in.Found.CronLine != "" && j.Schedule == ""
 	if unplanned {
@@ -356,7 +361,7 @@ func newTakeOver(u *env, in *manage.V1) screen {
 		job, password := j, v.Own
 		return saving(n, func(ctx context.Context) error {
 			if in.Taken {
-				return u.m.SaveJob(ctx, v1.JobName, manage.JobChange{Job: job}, false)
+				return u.m.SaveJob(ctx, v1.JobName, manage.JobChange{Job: job, Base: &old}, false)
 			}
 			next := *in
 			next.Imported.Job = job

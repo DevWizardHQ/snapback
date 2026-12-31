@@ -626,9 +626,10 @@ func newJobParts(u *env, name string) screen {
 				if err != nil {
 					return "", err
 				}
-				j := c.Jobs[name]
+				old := c.Jobs[name]
+				j := old
 				j.Sources = slices.DeleteFunc(slices.Clone(j.Sources), func(s config.Source) bool { return s.Name == source })
-				return source + " was removed from job " + name, u.m.SaveJob(ctx, name, manage.JobChange{Job: j}, false)
+				return source + " was removed from job " + name, u.m.SaveJob(ctx, name, manage.JobChange{Job: j, Base: &old}, false)
 			}, nil))
 		}},
 	}}
@@ -637,10 +638,13 @@ func newJobParts(u *env, name string) screen {
 // newJobPart changes one part of a job; without a part it adds a source.
 func newJobPart(u *env, name, part string) screen {
 	c, _, _, _ := u.m.Settings()
-	old := c.Jobs[name]
+	old, exists := c.Jobs[name]
 	f, n := readJob(u, name, old), &notice{}
 	source, isSource := strings.CutPrefix(part, "source ")
 	at := slices.IndexFunc(old.Sources, func(s config.Source) bool { return s.Name == source })
+	if !exists || isSource && at < 0 {
+		return newRun(u, name, "", func(context.Context) (outcome, error) { return outcome{}, manage.ChangedElsewhere(name) })
+	}
 	var pages []page
 	change := func(ch *manage.JobChange) { ch.Job = f.apply() }
 	switch {
@@ -683,7 +687,7 @@ func newJobPart(u *env, name, part string) screen {
 		if made() {
 			return nil
 		}
-		ch := manage.JobChange{Job: old}
+		ch := manage.JobChange{Job: old, Base: &old}
 		change(&ch)
 		return saving(n, func(ctx context.Context) error { return u.m.SaveJob(ctx, name, ch, false) })
 	}

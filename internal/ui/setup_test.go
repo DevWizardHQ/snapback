@@ -251,3 +251,24 @@ func TestOtherServers(t *testing.T) {
 	backup(t, u, "shop")
 	u.press("s").wait("Backups of other servers").press("end", "enter").wait("web-", "shop").press("esc").wait("Settings")
 }
+
+func TestConfiguredServerKeepsItsFolder(t *testing.T) {
+	w := testkit.New(t)
+	setUp(t, w)
+	u := newUI(t, w).wait("shop")
+	backup(t, u, "shop")
+	c, _ := w.Settings()
+	folder := storage.ServerDir(c.Server)
+	_, err := newManager(t, w).SetServer(func(c *config.Config) error { return engine.SetupIdentity(c, "second") })
+	must(t, err)
+	c, _ = w.Settings()
+	own := storage.ServerDir(c.Server)
+
+	u = newUI(t, w, func(e *env) screen { return newOthers(e) }).wait(folder).press("enter").wait("Which backup?").press("enter").wait("What should be restored?")
+	u.press("enter").wait("How?").press("enter").wait("Restore shop as").press("enter").wait("Start the restore?").press("enter").wait("✓ shop is restored as shop_restored")
+	u.press("enter").wait("Which backup?").press("esc").wait("Continue as this server").gone("gone for good")
+	u.press("c").wait("gone for good", own, "no longer listed or pruned").press("esc")
+	if c, _ := w.Settings(); storage.ServerDir(c.Server) != own {
+		t.Errorf("got %+v", c.Server)
+	}
+}

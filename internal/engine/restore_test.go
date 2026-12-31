@@ -470,3 +470,17 @@ func TestContentsOfLocalFile(t *testing.T) {
 		t.Errorf("got %+v", items)
 	}
 }
+
+func TestCancelDuringDropRollsBack(t *testing.T) {
+	x, _ := seeded(t)
+	c, cancel := context.WithCancel(ctx)
+	x.db.beforeRun = func(op, _ string) {
+		if op == "drop" {
+			cancel()
+		}
+	}
+	r, err := x.Restore(c, x.request(DBTarget{Database: "shop", Overwrite: true}))
+	if !errors.Is(err, context.Canceled) || !r.Databases[0].RolledBack || x.db.data["shop"] != "newer data" {
+		t.Errorf("got %v, %+v, %v", err, r, x.db.data)
+	}
+}

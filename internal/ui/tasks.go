@@ -39,7 +39,10 @@ type loaded[T any] struct {
 	Err   error
 }
 
-type doneMsg struct{ Err error }
+type doneMsg struct {
+	run int
+	Err error
+}
 
 func newTasks(ctx context.Context) *tasks {
 	ctx, cancel := context.WithCancel(ctx)
@@ -104,19 +107,21 @@ func (t *tasks) cancelLoads() {
 }
 
 // start runs the operation the person waits for. Loads give way to it.
-func (t *tasks) start(f func(context.Context) error) tea.Cmd {
+func (t *tasks) start(f func(context.Context) error) (int, tea.Cmd) {
 	t.cancelLoads()
 	ctx, cancel := context.WithCancel(t.ctx)
 	t.mu.Lock()
 	t.stopRun, t.steps, t.warnings, t.warned = cancel, nil, nil, 0
+	t.next++
+	id := t.next
 	t.mu.Unlock()
-	return func() tea.Msg {
+	return id, func() tea.Msg {
 		err := t.run(ctx, f)
 		cancel()
 		t.mu.Lock()
 		t.stopRun = nil
 		t.mu.Unlock()
-		return doneMsg{err}
+		return doneMsg{id, err}
 	}
 }
 

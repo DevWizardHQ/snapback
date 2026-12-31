@@ -87,3 +87,13 @@ func TestRedactorLongestFirst(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestRedactorDoesNotGrow(t *testing.T) {
+	r := NewRedactor()
+	for range 100 {
+		r.Add("secret-one", "secret-two")
+	}
+	if len(r.secrets) != 2 {
+		t.Errorf("holds %d secrets", len(r.secrets))
+	}
+}

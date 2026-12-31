@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -109,15 +110,32 @@ func Record(p paths.Paths, r Run) error {
 	if err != nil {
 		return err
 	}
-	runs = append(runs, r)
+	runs = trim(append(runs, r))
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
-	for _, r := range runs[max(0, len(runs)-historyLimit):] {
+	for _, r := range runs {
 		if err := enc.Encode(r); err != nil {
 			return err
 		}
 	}
 	return config.WriteFile(historyFile(p), b.Bytes())
+}
+
+// trim keeps the newest runs, and of every job at least the last one and the last complete one.
+func trim(runs []Run) []Run {
+	var kept []Run
+	last, good := map[string]bool{}, map[string]bool{}
+	for i := len(runs) - 1; i >= 0; i-- {
+		r := runs[i]
+		complete := r.Result == manifest.Complete
+		if len(runs)-i <= historyLimit || !last[r.Job] || complete && !good[r.Job] {
+			kept = append(kept, r)
+		}
+		last[r.Job] = true
+		good[r.Job] = good[r.Job] || complete
+	}
+	slices.Reverse(kept)
+	return kept
 }
 
 // Last returns the newest runs first; an empty job means every job.

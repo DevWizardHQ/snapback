@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ var ErrNotProven = errors.New("the password or key was not typed back")
 
 type JobChange struct {
 	Job            config.Job
+	Base           *config.Job       // the job as it was read; nothing is saved when it has changed since
 	DBPasswords    map[string]string // by source name; "" is "no password"
 	BackupPassword string            // new one, or empty
 	Unproven       bool              // the password or key was generated and not typed back yet
@@ -40,6 +42,8 @@ func (m *Manager) SaveJob(ctx context.Context, name string, ch JobChange, isNew 
 			return fmt.Errorf("job %s exists; change it with: snapback job edit %s", name, name)
 		case !isNew && !exists:
 			return missingJob(name)
+		case ch.Base != nil && !reflect.DeepEqual(old, *ch.Base):
+			return ChangedElsewhere(name)
 		}
 		ch.Job.Since = m.since(old, ch.Job)
 		put(&c.Jobs, map[string]config.Job{name: ch.Job})
@@ -61,6 +65,10 @@ func (m *Manager) SaveJob(ctx context.Context, name string, ch JobChange, isNew 
 		return err
 	}
 	return m.ApplySchedule(ctx)
+}
+
+func ChangedElsewhere(name string) error {
+	return fmt.Errorf("job %s was changed in another session, so nothing was saved; open it again", name)
 }
 
 func (m *Manager) changeJob(name string, f func(*config.Job) error) error {

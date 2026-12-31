@@ -55,6 +55,7 @@ type env struct {
 
 type (
 	pushMsg    struct{ s screen }
+	openMsg    func() screen
 	popMsg     struct{}
 	replaceMsg struct{ s screen }
 	homeMsg    struct{ next bool }
@@ -71,7 +72,11 @@ type (
 	}
 )
 
-func push(s screen) tea.Cmd    { return func() tea.Msg { return pushMsg{s} } }
+func push(s screen) tea.Cmd { return func() tea.Msg { return pushMsg{s} } }
+
+// open makes the screen when the key is pressed, so that a second visit starts anew.
+func open(f func() screen) tea.Cmd { return func() tea.Msg { return openMsg(f) } }
+
 func pop() tea.Cmd             { return func() tea.Msg { return popMsg{} } }
 func replace(s screen) tea.Cmd { return func() tea.Msg { return replaceMsg{s} } }
 
@@ -87,8 +92,9 @@ func tell(text string) tea.Cmd { return func() tea.Msg { return question{text: t
 
 // act does something short while the keys wait. Then it goes on with then, or reads the present screen again.
 func act(u *env, doing string, f func(context.Context) (done string, err error), then tea.Cmd) tea.Cmd {
-	_, cmd := load(u.tasks, f)
 	return tea.Batch(func() tea.Msg { return question{text: doing, busy: true} }, func() tea.Msg {
+		u.tasks.cancelLoads()
+		_, cmd := load(u.tasks, f)
 		got := cmd().(loaded[string])
 		return actedMsg{text: got.Value, err: got.Err, then: then}
 	})
@@ -155,10 +161,18 @@ func (r *root) Update(msg tea.Msg) (m tea.Model, cmd tea.Cmd) {
 	case tea.WindowSizeMsg:
 		r.width, r.height = msg.Width, msg.Height
 		return r, nil
+	case openMsg:
+		return r.Update(pushMsg{msg()})
 	case pushMsg:
+		if r.twice(msg.s) {
+			return r, nil
+		}
 		r.stack = append(r.stack, msg.s)
 		return r, r.enter()
 	case replaceMsg:
+		if r.twice(msg.s) {
+			return r, nil
+		}
 		r.stack[len(r.stack)-1] = msg.s
 		return r, r.enter()
 	case popMsg:
@@ -189,6 +203,12 @@ func (r *root) Update(msg tea.Msg) (m tea.Model, cmd tea.Cmd) {
 	s, cmd := r.top().Update(msg)
 	r.stack[len(r.stack)-1] = s
 	return r, cmd
+}
+
+// twice tells that a key was pressed again before the operation it started was on the screen.
+func (r *root) twice(s screen) bool {
+	_, ok := s.(*runScreen)
+	return ok && r.env.tasks.busy()
 }
 
 // changed makes screens read the backups again.
@@ -349,7 +369,11 @@ func (r *root) footer() []string {
 		} else if q.busy {
 			keys = []key.Binding{bind("esc", "Stop")}
 		}
-		return append(strings.Split(text, "\n"), footLines(keys, r.width)...)
+		lines := strings.Split(text, "\n")
+		if most := r.height / 2; len(lines) > most {
+			lines = append(lines[:most-1], yellow.Render(" …"))
+		}
+		return append(lines, footLines(keys, r.width)...)
 	}
 	return footLines(keys, r.width)
 }

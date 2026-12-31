@@ -1,12 +1,14 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -323,4 +325,54 @@ func TestPlanRoundTrip(t *testing.T) {
 	if got := readPlan("0 3 * * 7"); got != (plan{Kind: "weekly", Hour: 3}) {
 		t.Errorf("got %+v", got)
 	}
+}
+
+// elsewhere changes the job as another session would.
+func elsewhere(t *testing.T, w *testkit.World, f func(*config.Job)) config.Job {
+	t.Helper()
+	c, _ := w.Settings()
+	j := c.Jobs["shop"]
+	j.Sources = slices.Clone(j.Sources)
+	f(&j)
+	must(t, newManager(t, w).SaveJob(context.Background(), "shop", manage.JobChange{Job: j}, false))
+	c, _ = w.Settings()
+	return c.Jobs["shop"]
+}
+
+func TestStaleFormSavesNothing(t *testing.T) {
+	more := func(j *config.Job) { j.Retention.Daily, j.Enabled = 90, false }
+	for name, first := range map[string]func(*env) screen{
+		"part":     func(e *env) screen { return newJobPart(e, "shop", "notify") },
+		"password": func(e *env) screen { return renew(e, "shop", "password", false) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := testkit.New(t)
+			setUp(t, w)
+			u := newUI(t, w, first)
+			if name == "part" {
+				u.wait("When do you want")
+			} else {
+				u.wait("Type or paste it back")
+			}
+			want := elsewhere(t, w, more)
+			_, secrets := w.Settings()
+			if name == "part" {
+				u.press("down", "enter")
+			} else {
+				u.paste(regexp.MustCompile(`\w{6}(-\w{6}){3}`).FindString(u.screen())).press("enter")
+			}
+			u.wait("was changed in another session")
+			if _, after := w.Settings(); !reflect.DeepEqual(u.job("shop"), want) || !reflect.DeepEqual(after, secrets) {
+				t.Errorf("got %+v, want %+v", u.job("shop"), want)
+			}
+		})
+	}
+}
+
+func TestSourceRemovedElsewhere(t *testing.T) {
+	w := testkit.New(t)
+	setUp(t, w)
+	u := newUI(t, w, func(e *env) screen { return newJobParts(e, "shop") }).wait("Destination")
+	elsewhere(t, w, func(j *config.Job) { j.Sources = j.Sources[1:] })
+	u.press("enter").wait("was changed in another session")
 }

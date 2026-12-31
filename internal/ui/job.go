@@ -162,7 +162,7 @@ func (s *jobScreen) key(k string) tea.Cmd {
 	case k == "enter" && e != nil:
 		return push(newDetails(s.u, s.at, *e))
 	case k == "enter" && old != nil:
-		return push(&pager{title: old.Name, lines: oldText(*old, s.u), choices: []choice{{"r", "Restore", push(newRestore(s.u, s.at, old.Name))}}})
+		return push(&pager{title: old.Name, lines: oldText(*old, s.u), choices: []choice{{"r", "Restore", open(func() screen { return newRestore(s.u, s.at, old.Name) })}}})
 	case k == "r" && (e != nil || old != nil):
 		return push(newRestore(s.u, s.at, s.table.selected().id))
 	case k == "v" && e != nil:
@@ -278,7 +278,9 @@ func newDetails(u *env, at engine.Location, e engine.Entry) screen {
 		lines = append(lines, warn(clean(w)))
 	}
 	return &pager{title: at.Job + " › " + when(e.Started, u.now()), lines: lines, choices: []choice{
-		{"r", "Restore", push(newRestore(u, at, e.ID))}, {"v", "Verify", push(newVerify(u, at, e.ID))}, {"d", "Download", push(newDownload(u, at, e.ID))}}}
+		{"r", "Restore", open(func() screen { return newRestore(u, at, e.ID) })},
+		{"v", "Verify", open(func() screen { return newVerify(u, at, e.ID) })},
+		{"d", "Download", open(func() screen { return newDownload(u, at, e.ID) })}}}
 }
 
 func newVerify(u *env, at engine.Location, id string) screen {

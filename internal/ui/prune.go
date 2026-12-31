@@ -182,9 +182,10 @@ func (s *pruneScreen) save(ctx context.Context, r config.Retention) error {
 	if err != nil {
 		return err
 	}
-	j := c.Jobs[s.job]
+	old := c.Jobs[s.job]
+	j := old
 	j.Retention = r
-	return s.u.m.SaveJob(ctx, s.job, manage.JobChange{Job: j}, false)
+	return s.u.m.SaveJob(ctx, s.job, manage.JobChange{Job: j, Base: &old}, false)
 }
 
 func (s *pruneScreen) prune() tea.Cmd {

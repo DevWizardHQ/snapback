@@ -169,6 +169,9 @@ func (a *app) jobSave(ctx context.Context, name string, f *jobFlags, isNew bool)
 	}
 	ch := change{JobChange: manage.JobChange{Job: old, DBPasswords: map[string]string{}}}
 	ch.Job.Sources = slices.Clone(old.Sources)
+	if !isNew {
+		ch.Base = &old
+	}
 	if err := f.applySources(&ch.Job); err != nil {
 		return err
 	}

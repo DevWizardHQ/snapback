@@ -146,3 +146,12 @@ func TestWhen(t *testing.T) {
 		}
 	}
 }
+
+func TestActionDoesNotWaitForStorage(t *testing.T) {
+	w := testkit.New(t)
+	must(t, setUp(t, w).DisableJob(context.Background(), "shop"))
+	w.Store.Hook(func(ctx context.Context, _ string) error { <-ctx.Done(); return ctx.Err() })
+	u := newUI(t, w).wait("shop")
+	u.press("e").wait("Enable job").press("y")
+	u.until("the job was not enabled", func(string) bool { return u.job("shop").Enabled })
+}

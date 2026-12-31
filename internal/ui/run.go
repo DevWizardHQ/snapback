@@ -67,6 +67,7 @@ type runScreen struct {
 	started  time.Time
 	took     time.Duration
 	clock    int
+	run      int
 	out      outcome
 	lines    []string
 	scroll   int
@@ -87,10 +88,12 @@ func (s *runScreen) Init() tea.Cmd {
 	s.begun, s.started = true, time.Now()
 	var tick tea.Cmd
 	s.clock, tick = s.u.tasks.every(200 * time.Millisecond)
-	return tea.Batch(tick, s.u.tasks.start(func(ctx context.Context) (err error) {
+	var run tea.Cmd
+	s.run, run = s.u.tasks.start(func(ctx context.Context) (err error) {
 		s.out, err = s.f(ctx)
 		return err
-	}))
+	})
+	return tea.Batch(tick, run)
 }
 
 func (s *runScreen) esc() (tea.Cmd, bool) {
@@ -123,6 +126,9 @@ func (s *runScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 			s.u.tasks.stop()
 		}
 	case doneMsg:
+		if msg.run != s.run {
+			return s, nil
+		}
 		s.done, s.took = true, time.Since(s.started)
 		s.u.changed()
 		s.finish(msg.Err)

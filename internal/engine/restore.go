@@ -469,7 +469,11 @@ func (e *Engine) restoreDatabase(ctx context.Context, t *target, noSafety bool, 
 				return
 			}
 		}
-		if err := t.driver.Drop(ctx, t.As); err != nil {
+		if d.Err = ctx.Err(); d.Err != nil {
+			return
+		}
+		// The server may finish a drop whose client was stopped, so it must not be stopped.
+		if err := t.driver.Drop(context.WithoutCancel(ctx), t.As); err != nil {
 			d.Err = fmt.Errorf("remove the old database: %w%s", err, safetyNote(d.SafetyFile))
 			if left, xerr := t.driver.Exists(context.WithoutCancel(ctx), t.As); xerr == nil && !left {
 				e.rollBack(ctx, t, d)

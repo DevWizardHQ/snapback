@@ -580,7 +580,7 @@ func (r *restore) run() screen {
 			o.Lines = append(o.Lines, bad("files: "+r.u.text(lastOf(err))))
 		}
 		if len(noSpace) > 0 {
-			o.Next = []choice{{"w", "Go on without a safety copy", push(r.withoutSafety(noSpace))}}
+			o.Next = []choice{{"w", "Go on without a safety copy", open(func() screen { return r.withoutSafety(noSpace) })}}
 		}
 		if ctx.Err() != nil {
 			err = ctx.Err()

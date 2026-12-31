@@ -164,3 +164,20 @@ func TestFreeBytes(t *testing.T) {
 		t.Errorf("got %d, %v", n, err)
 	}
 }
+
+func TestHistoryKeepsLastOfRareJobs(t *testing.T) {
+	p := testPaths(t)
+	old := historyLimit
+	historyLimit = 5
+	defer func() { historyLimit = old }()
+	for _, result := range []string{"complete", "complete", "failed"} {
+		must(t, Record(p, Run{Job: "monthly", Result: result}))
+	}
+	for range 12 {
+		must(t, Record(p, Run{Job: "hourly", Result: "complete"}))
+	}
+	got, _ := Last(p, "monthly", 100)
+	if len(got) != 2 || got[0].Result != "failed" || got[1].Result != "complete" {
+		t.Errorf("got %+v", got)
+	}
+}

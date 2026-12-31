@@ -108,7 +108,7 @@ func TestOneOperationAtATime(t *testing.T) {
 		go func() { results <- cmd() }()
 	}
 	time.Sleep(10 * time.Millisecond)
-	cmd := ts.start(func(ctx context.Context) error { work(ctx); return ctx.Err() })
+	_, cmd := ts.start(func(ctx context.Context) error { work(ctx); return ctx.Err() })
 	go func() { results <- cmd() }()
 	for range 4 {
 		switch m := (<-results).(type) {
@@ -156,12 +156,13 @@ func TestEscGoesBack(t *testing.T) {
 
 func slow(cleanup time.Duration, stopped *atomic.Bool) func(*plainScreen, string) tea.Cmd {
 	return func(s *plainScreen, _ string) tea.Cmd {
-		return s.u.tasks.start(func(ctx context.Context) error {
+		_, cmd := s.u.tasks.start(func(ctx context.Context) error {
 			<-ctx.Done()
 			time.Sleep(cleanup)
 			stopped.Store(true)
 			return ctx.Err()
 		})
+		return cmd
 	}
 }
 

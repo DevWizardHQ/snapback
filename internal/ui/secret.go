@@ -107,7 +107,8 @@ func generate(ch *manage.JobChange, mode string) (string, error) {
 // renew gives an existing job a new password or key. Until it was typed back, the job stays as it is.
 func renew(u *env, name, mode string, enable bool) screen {
 	c, _, _, err := u.m.Settings()
-	ch := manage.JobChange{Job: c.Jobs[name]}
+	old := c.Jobs[name]
+	ch := manage.JobChange{Job: old, Base: &old}
 	var text string
 	if err == nil {
 		text, err = generate(&ch, mode)
