@@ -28,6 +28,9 @@ go test -tags integration ./internal/dbdump ./internal/storage ./test/...
 
 Without `SNAPBACK_TEST_S3` the end-to-end tests keep their backups in a local folder.
 
+`go test -tags integration ./test/install` tests the install script. On Linux with Docker, `test/install/run.sh debian:12`
+installs, updates, rolls back and uninstalls Snapback in a container.
+
 ## Where things are
 
 | Folder | What it does |
@@ -39,8 +42,13 @@ Without `SNAPBACK_TEST_S3` the end-to-end tests keep their backups in a local fo
 | `internal/archive`, `internal/crypt` | The archive format and its encryption |
 | `internal/storage` | Destinations, through rclone |
 | `internal/retention` | Decides which backups to keep |
+| `internal/update` | Finds, checks and swaps releases |
+| `internal/manage` | The rules for changing settings, shared by commands and interface |
+| `internal/ui` | The terminal interface |
 | `internal/v1` | Reads v1 settings and ZIP files |
+| `scripts/install.sh` | The install command |
 | `test/e2e` | Drives the built program |
+| `test/install` | Installs and updates it on real distributions |
 
 ## Pull requests
 
@@ -51,7 +59,10 @@ Without `SNAPBACK_TEST_S3` the end-to-end tests keep their backups in a local fo
 
 ## Making a release
 
-For maintainers. Push a tag, and the [Release workflow](.github/workflows/release.yml) runs every test, builds the
+For maintainers. First set the version in the install command of the README. If the change adds a key to `config.toml` or
+`secrets.toml`, `config.CurrentVersion` must be one higher than in the last release; `snapback rollback` depends on it.
+
+Push a tag, and the [Release workflow](.github/workflows/release.yml) runs every test, builds the
 programs, publishes the GitHub release with checksums, and adds the notes to `CHANGELOG.md`.
 
 ```bash

@@ -298,7 +298,8 @@ remote backups and asks before deleting settings. **[call]**
 ## Install, update, rollback
 
 **Install:** one command, `curl -fsSL https://raw.githubusercontent.com/DevWizardHQ/snapback/main/install.sh | sudo bash`.
-The small script detects the system, downloads the matching release binary, checks its SHA-256, installs it, and opens
+Until 2.0.0 the script lives in `scripts/install.sh` and is attached to each release; then it replaces the root
+`install.sh`. The small script detects the system, downloads the matching release binary, checks its SHA-256, installs it, and opens
 the setup screen when a terminal is available. Setup finds missing tools and offers to install them with the system's
 package manager, showing the command first. It then walks through destination, first job, test and first backup.
 
@@ -307,12 +308,15 @@ Run without `sudo`, the same command makes a user install: binary in `~/bin`, se
 **Update:** the update screen shows current version, new version and release notes, downloads with progress, checks the
 SHA-256, runs the new binary's self-check, then replaces the old one atomically. The previous binary is kept, and
 `snapback rollback` returns to it. Config changes made by an update are versioned and the previous config is kept, so
-rollback stays possible. Updates are never applied without the user asking. **[call]**
+rollback stays possible. Each release says which settings format it writes: a new key in `config.toml` or `secrets.toml`
+raises it. When the previous version is older than the present format, its own settings come back with it, and the
+program says so first. Updates are never applied without the user asking. **[call]**
 
 The checksum protects against a broken or altered download, not against a compromised GitHub account.
 
 **Upgrading from v1:** the user runs the install command again. The installer finds v1, imports its settings as one
-job, keeps v1 backups listed, tests the connections, and only then replaces the v1 cron line and command. If any step
+job, keeps v1 backups listed, tests the connections, and only then replaces the v1 cron line and command. Until that
+switch v2 is installed beside v1 as `snapback-v2`, because both programs have the same name. If any step
 fails, v1 stays in place and scheduled. The old config is kept as a `0600` copy. v1's own `snapback update` cannot
 install v2: it fails safely and leaves v1 working, so the release notes and README give the install command.
 

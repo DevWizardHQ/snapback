@@ -107,7 +107,7 @@ mysql() {
 }
 
 v1() {
-  packages curl ca-certificates rclone zip unzip jq cron
+  packages curl ca-certificates rclone zip unzip jq cron default-mysql-client
   program=$bin
   step "Snapback 1"
   bash /test/testdata/v1-install.sh </dev/null

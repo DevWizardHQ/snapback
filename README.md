@@ -11,7 +11,7 @@ uploads one file to any S3-compatible storage. One command brings it back: into 
 a completely new server.
 
 > [!IMPORTANT]
-> This is **version 2**, a full rewrite that is still in development and has no stable release yet. The released version
+> This is **version 2**, a full rewrite that has test versions, but no stable release yet. The released version
 > is [v1.0.2](https://github.com/DevWizardHQ/snapback/tree/v1.0.2). Do not trust v2 with your only backup yet.
 
 ## Why Snapback
@@ -33,14 +33,49 @@ a completely new server.
 ## Contents
 
 [Install](#install) · [First backup](#first-backup) · [Restore](#restore) · [Retention](#retention) ·
-[Security](#security) · [Commands](#commands) · [Upgrading from v1](#upgrading-from-v1) · [Not there yet](#not-there-yet)
+[Security](#security) · [Commands](#commands) · [Update and rollback](#update-and-rollback) ·
+[Upgrading from v1](#upgrading-from-v1) · [Not there yet](#not-there-yet)
 
 ## Install
 
-Snapback runs on Linux and macOS, on x86-64 and ARM64. It needs [rclone](https://rclone.org/install/) and the client
-tools of your database (`mysqldump` and `mysql`, `mariadb-dump` and `mariadb`, or `pg_dump` and `psql`).
+Snapback runs on Linux and macOS, on x86-64 and ARM64. One command installs it, or puts a newer version in place of an
+old one:
 
-Until the first v2 release, build it yourself with [Go](https://go.dev/dl/):
+```bash
+curl -fsSL https://github.com/DevWizardHQ/snapback/releases/download/v2.0.0-beta.1/install.sh | sudo sh -s -- 2.0.0-beta.1
+```
+
+It checks the download, puts one program in `/usr/local/bin`, and opens the setup. The setup shows what else the server
+needs, which is [rclone](https://rclone.org/install/) 1.57 or newer and the client of your database, and can install that
+for you. It shows each command and asks before it runs one.
+
+**For one user only,** leave out `sudo`. Snapback then goes to `~/bin`, keeps its settings in `~/.snapback`, and backs up
+what that user can read.
+
+**To read the script first,** download it, look at it, and run `sudo sh install.sh 2.0.0-beta.1`.
+
+<details>
+<summary><b>Install by hand</b></summary>
+
+Download the archive for your system and `checksums.txt` from the
+[releases](https://github.com/DevWizardHQ/snapback/releases) into an empty folder. Then:
+
+```bash
+sha256sum --check --ignore-missing checksums.txt                # on macOS: shasum -a 256 -c --ignore-missing checksums.txt
+gh attestation verify snapback_*.tar.gz --repo DevWizardHQ/snapback   # optional: proves where the file was built
+tar -xzf snapback_*.tar.gz snapback
+sudo install snapback /usr/local/bin/
+```
+
+If Snapback 1 is in `/usr/local/bin`, use `sudo ./snapback self-install /usr/local/bin` as the last step. It leaves
+version 1 alone until you [switch](#upgrading-from-v1).
+
+</details>
+
+<details>
+<summary><b>Build it yourself</b></summary>
+
+With [Go](https://go.dev/dl/). Such a program does not update itself.
 
 ```bash
 git clone --branch v2 https://github.com/DevWizardHQ/snapback.git
@@ -49,8 +84,7 @@ go build ./cmd/snapback
 sudo install snapback /usr/local/bin/
 ```
 
-Run it as root to back up a whole server. Run it as an ordinary user to back up only what that user can read; settings
-then live in `~/.snapback`.
+</details>
 
 ## First backup
 
@@ -68,13 +102,14 @@ the backup password once, and runs the first backup. Afterwards it opens with yo
    client-a  ✗ failed 03:00           tomorrow 03:00  11
 
  enter Open  b Backup  r Restore  p Prune  e Edit  n New job  s Settings
+ l Logs  u Update  q Quit
 ```
 
 | Key | What it does |
 |---|---|
 | `↑` `↓` `enter` | Move and open |
 | `b` `r` `p` `e` | Back up, restore, prune or edit the selected job |
-| `n` `s` `l` | New job, settings, logs |
+| `n` `s` `l` `u` | New job, settings, logs, update |
 | `space` `v` `d` | Pin, verify or download a backup, in the list of a job |
 | `esc` | Back, or stop what is running; it asks first |
 | `q` | Quit |
@@ -396,26 +431,57 @@ Without a terminal Snapback never waits for an answer. It stops with exit code 2
 | Settings | `/etc/snapback/config.toml` | `~/.snapback/config.toml` |
 | Passwords and keys | `/etc/snapback/secrets.toml` | `~/.snapback/secrets.toml` |
 | Log | `/var/log/snapback/snapback.log` | `~/.snapback/logs/snapback.log` |
-| Safety copies, history | `/var/lib/snapback` | `~/.snapback/state` |
+| Safety copies, history, the version before the last update | `/var/lib/snapback` | `~/.snapback/state` |
 
-Schedules are kept in `/etc/cron.d/snapback` for root on Linux, and in the crontab of the user otherwise.
+Schedules are kept in `/etc/cron.d/snapback` for root where that folder exists, and in the crontab of the user otherwise.
 
 </details>
 
-## Upgrading from v1
+## Update and rollback
 
-v1 keeps running until you switch, and nothing it stored is deleted. Build v2, and start it by its path, because both
-programs are called `snapback`:
+Snapback looks once a day, while its interface is open, whether there is a newer version, and says so on the first screen.
+Press `u` there to read what is new and to install it. It never updates itself without being asked. With commands:
 
 ```bash
-sudo ./snapback import-v1              # 1. copies the settings into a job called "main" and tests it
-sudo ./snapback import-v1 --activate   # 2. after a good test, takes over v1's cron line
-sudo install snapback /usr/local/bin/  # 3. puts v2 in v1's place
-sudo snapback schedule apply           # 4. points cron at it
+sudo snapback update --check   # only show what is new
+sudo snapback update
+sudo snapback rollback         # go back to the version from before the last update
 ```
 
-If a test fails, v1 stays in charge. Your ZIP password becomes the backup password; if you had none, you are asked to save
-a new one. The old settings are kept in `config.conf.v1`.
+An update waits for a running backup. The new program is checked and tried before it replaces the old one; if it does not
+work on this server, the old one stays. The old program and the settings of that moment are kept for `rollback`. When the
+old version cannot read the present settings, its own come back too, and Snapback says so before it does that.
+
+The first screen asks GitHub for the list of releases. Only the number of the installed version is sent.
+
+### Uninstall
+
+```bash
+sudo snapback uninstall
+```
+
+This removes the program and its schedule. Settings and passwords stay, so a later install goes on where you stopped. To
+delete them too, use `--delete-settings`, but **save the backup passwords first**. Backups in storage are never deleted.
+
+## Upgrading from v1
+
+`snapback update` of v1 cannot install v2. Use the [install command](#install) instead. While v1 is in charge, v2 is
+installed beside it as `snapback-v2`, and v1 goes on making its backups.
+
+1. The setup opens by itself. Choose *Take over from Snapback 1*. It copies the settings of v1 into a job called `main`,
+   and tests it.
+2. When the test is good, press `s` to switch. The new job takes over the schedule, and the command `snapback` starts v2.
+
+Until you switch, nothing of v1 is changed. If a step of the switch fails, everything before it is taken back, and v1 stays
+in charge. With commands:
+
+```bash
+sudo snapback-v2 import-v1              # copies the settings and tests them
+sudo snapback-v2 import-v1 --activate   # tests again, and switches
+```
+
+Your ZIP password becomes the backup password; if you had none, you are asked for a new one. The old settings are kept in
+`config.conf.v1`, and the old program in `/var/lib/snapback/v1`.
 
 > [!WARNING]
 > v1's settings file could be read by every user of the server. If others had access, change the database password, the
@@ -428,14 +494,12 @@ sudo snapback restore main --backup backup_2025-12-04_070152.zip --db shop:shop_
 sudo snapback prune main --v1 backup_2025-12-04_070152.zip
 ```
 
-`backup-db`, `backup-files`, `cleanup` and `cron` still work and print their new name. v1's own `snapback update` cannot
-install v2.
+`backup-db`, `backup-files`, `cleanup` and `cron` still work and print their new name.
 
 ## Not there yet
 
-Planned for v2.0.0, and not in this version: one-line install, self-update, Docker, MongoDB,
-Redis, SQLite, more than one destination per job, automatic restore tests, commands before and after a backup, and
-Telegram and email notifications.
+Planned for v2.0.0, and not in this version: Docker, MongoDB, Redis, SQLite, more than one destination per job, automatic
+restore tests, commands before and after a backup, and Telegram and email notifications.
 
 ## Community
 
