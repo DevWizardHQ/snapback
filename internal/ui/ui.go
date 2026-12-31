@@ -61,7 +61,8 @@ type (
 	question   struct {
 		text, yes string // without yes it is only a message, gone with the next key
 		then      tea.Cmd
-		busy      bool // keys wait
+		busy      bool     // keys wait
+		choices   []choice // more than one way to go on
 	}
 	actedMsg struct {
 		text string
@@ -228,7 +229,7 @@ func (u *env) text(err error) string {
 }
 
 func (r *root) key(k string) (bool, tea.Cmd) {
-	if q := r.asking; q != nil && q.yes == "" && !q.busy {
+	if q := r.asking; q != nil && q.yes == "" && !q.busy && len(q.choices) == 0 {
 		r.asking = nil
 	}
 	if q := r.asking; q != nil {
@@ -239,8 +240,17 @@ func (r *root) key(k string) (bool, tea.Cmd) {
 		if q.busy && k != "ctrl+c" {
 			return true, nil
 		}
+		for _, c := range q.choices {
+			if c.key == k {
+				r.asking = nil
+				return true, c.cmd
+			}
+		}
 		switch k {
 		case "y", "Y":
+			if q.yes == "" {
+				return true, nil
+			}
 			r.asking = nil
 			return true, q.then
 		case "n", "N", "esc":
@@ -330,6 +340,12 @@ func (r *root) footer() []string {
 		text := yellow.Render(wrap(cleanLines(q.text), r.width, " "))
 		if q.yes != "" {
 			keys = []key.Binding{bind("y", q.yes), bind("n", "No")}
+		} else if len(q.choices) > 0 {
+			keys = nil
+			for _, c := range q.choices {
+				keys = append(keys, bind(c.key, c.label))
+			}
+			keys = append(keys, bind("esc", "Back"))
 		} else if q.busy {
 			keys = []key.Binding{bind("esc", "Stop")}
 		}
