@@ -164,6 +164,13 @@ EOF
   snapback list main | grep -q "$zip" || die "the ZIP is not listed"
   snapback restore main --backup "$zip" --files / --to /restored --yes
   expect "$(cat "$(find /restored -name a.txt)")" hello "restored file"
+
+  step "a separate one for a user"
+  useradd -m ann
+  if su - ann -c "$bin rollback --yes" >/tmp/out 2>&1; then die "a user went back to another version of root's"; fi
+  grep -q "sudo snapback" /tmp/out || die "sudo is not named: $(cat /tmp/out)"
+  su - ann -c "curl -fsSL $server/install.sh | sh -s -- --separate 2.0.0-beta.1 && bin/snapback server init ann"
+  [ -e /home/ann/.snapback/config.toml ] || die "the user has no settings"
 }
 
 "$1"

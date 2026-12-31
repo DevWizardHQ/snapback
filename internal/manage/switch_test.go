@@ -178,6 +178,11 @@ func TestV1StaysUntilSwitch(t *testing.T) {
 	if !strings.Contains(w.Run.Crontab, filepath.Join(dir, "snapback-v2")+" backup") || !strings.HasPrefix(w.Run.Crontab, v1Cron) {
 		t.Errorf("v2 jobs would start v1:\n%s", w.Run.Crontab)
 	}
+	must(t, os.Remove(filepath.Join(dir, "snapback")))
+	must(t, m.ApplySchedule(context.Background()))
+	if !strings.Contains(w.Run.Crontab, filepath.Join(dir, "snapback-v2")+" backup") {
+		t.Errorf("v2 jobs would start a program that is gone:\n%s", w.Run.Crontab)
+	}
 }
 
 func TestSwitchCommand(t *testing.T) {

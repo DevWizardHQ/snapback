@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -31,6 +32,11 @@ func (a *app) selfInstallCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		a.eng.Progress = func(s engine.Step) {
+			if s.Item == engine.Waiting {
+				fmt.Fprintln(a.errOut, "·", engine.Waiting)
+			}
+		}
 		placed, err := a.m.SelfInstall(c.Context(), dir)
 		if err == nil {
 			fmt.Fprintln(a.out, placed)
@@ -51,6 +57,14 @@ func (a *app) missingToolsCmd() *cobra.Command {
 		}
 		return nil
 	}}
+}
+
+// typed is the command as this person has to type it.
+func (a *app) typed(command string) string {
+	if a.eng.Paths.Root && os.Getenv("SUDO_USER") != "" {
+		return "sudo snapback " + command
+	}
+	return "snapback " + command
 }
 
 func (a *app) updateCmd() *cobra.Command {
@@ -77,7 +91,7 @@ func (a *app) updateCmd() *cobra.Command {
 		if err := a.m.Update(c.Context(), r.Version); err != nil {
 			return err
 		}
-		a.say("Snapback %s is installed. To go back to %s: snapback rollback", r.Version, engine.Version)
+		a.say("Snapback %s is installed. To go back to %s: %s", r.Version, engine.Version, a.typed("rollback"))
 		return nil
 	}
 	return c
@@ -93,6 +107,9 @@ func (a *app) rollbackCmd() *cobra.Command {
 			return err
 		}
 		if p == nil {
+			if _, _, err := a.settings(); errors.Is(err, config.ErrNeedRoot) {
+				return err
+			}
 			return errors.New("no earlier version is kept, so there is nothing to go back to")
 		}
 		if err := a.confirm(c.Context(), yes, p.Text()+" Go back?"); err != nil {

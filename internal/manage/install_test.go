@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/testkit"
 )
@@ -61,6 +62,26 @@ func TestUpdateAndRollback(t *testing.T) {
 	_, err = m.Rollback(ctx)
 	must(t, err)
 	holds(t, m.Self, "2.0.0")
+}
+
+func TestRollbackBringsScheduleBack(t *testing.T) {
+	w, m := installed(t)
+	ctx := context.Background()
+	must(t, m.ApplySchedule(ctx))
+	before := w.Run.Crontab
+	must(t, m.Update(ctx, "2.0.1"))
+	engine.Version = "2.0.1"
+	must(t, os.WriteFile(filepath.Join(w.Paths().Previous(), "info.json"), []byte(`{"version":"2.0.0","settings":0}`), 0o600))
+	must(t, m.changeJob("shop", func(j *config.Job) error { j.Enabled = false; return nil }))
+	must(t, m.ApplySchedule(ctx))
+	if before == "" || w.Run.Crontab == before {
+		t.Fatalf("crontab:\n%s", w.Run.Crontab)
+	}
+	replaced, err := m.Rollback(ctx)
+	must(t, err)
+	if !replaced || w.Run.Crontab != before {
+		t.Errorf("replaced %v, crontab:\n%s", replaced, w.Run.Crontab)
+	}
 }
 
 func TestUninstallKeepsSettings(t *testing.T) {

@@ -8,11 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manage"
+	"github.com/DevWizardHQ/snapback/internal/paths"
+	"github.com/DevWizardHQ/snapback/internal/state"
 	"github.com/DevWizardHQ/snapback/internal/testkit"
 	"github.com/DevWizardHQ/snapback/internal/ui"
+	"github.com/DevWizardHQ/snapback/internal/update"
 )
 
 // released has version 2.0.0 in ~/bin, and 2.0.1 to update to.
@@ -147,6 +151,35 @@ func TestSelfInstallCommand(t *testing.T) {
 	}
 	if r := w.do(nil, "self-install"); r.code != 2 {
 		t.Errorf("got %+v", r)
+	}
+}
+
+func TestSelfInstallSaysThatItWaits(t *testing.T) {
+	w, _, _ := released(t)
+	dir := filepath.Join(w.Home, "other")
+	must(t, os.MkdirAll(dir, 0o755))
+	self, err := os.Executable()
+	must(t, err)
+	must(t, update.CopyFile(self, filepath.Join(dir, "snapback"), 0o755))
+	unlock, err := state.Lock(context.Background(), w.Paths(), nil)
+	must(t, err)
+	time.AfterFunc(time.Second, func() { unlock() })
+	if r := w.ok("self-install", dir); !strings.Contains(r.err, engine.Waiting) {
+		t.Errorf("got %+v", r)
+	}
+}
+
+func TestSudoHint(t *testing.T) {
+	for _, c := range []struct {
+		root bool
+		user string
+		want string
+	}{{true, "ann", "sudo snapback rollback"}, {true, "", "snapback rollback"}, {false, "", "snapback rollback"}} {
+		t.Setenv("SUDO_USER", c.user)
+		a := &app{eng: &engine.Engine{Paths: paths.Paths{Root: c.root}}}
+		if got := a.typed("rollback"); got != c.want {
+			t.Errorf("%+v: %s", c, got)
+		}
 	}
 }
 

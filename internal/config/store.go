@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/DevWizardHQ/snapback/internal/paths"
 	"github.com/pelletier/go-toml/v2"
@@ -21,9 +22,13 @@ var (
 type Store struct {
 	paths   paths.Paths
 	rootDir string
+	program string
 }
 
-func NewStore(p paths.Paths) *Store { return &Store{paths: p, rootDir: "/etc/snapback"} }
+func NewStore(p paths.Paths) *Store {
+	program, _ := os.Executable()
+	return &Store{paths: p, rootDir: "/etc/snapback", program: program}
+}
 
 func (s *Store) Load() (Config, Secrets, []string, error) {
 	var c Config
@@ -57,13 +62,23 @@ func (s *Store) Load() (Config, Secrets, []string, error) {
 }
 
 func (s *Store) missing() error {
-	if s.paths.Root {
+	if s.paths.Root || s.ownProgram() {
 		return ErrNoConfig
 	}
 	if _, err := os.Stat(filepath.Join(s.rootDir, "config.toml")); err == nil || errors.Is(err, fs.ErrPermission) {
 		return ErrNeedRoot
 	}
 	return ErrNoConfig
+}
+
+// ownProgram tells a separate Snapback in the user's home from the one that root installed for the server.
+func (s *Store) ownProgram() bool {
+	program, err := filepath.EvalSymlinks(s.program)
+	if err != nil {
+		return false
+	}
+	home, err := filepath.EvalSymlinks(filepath.Dir(s.paths.ConfigDir))
+	return err == nil && strings.HasPrefix(program, home+string(filepath.Separator))
 }
 
 func tighten(path string) (bool, error) {

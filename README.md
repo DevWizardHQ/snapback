@@ -45,8 +45,10 @@ old one:
 curl -fsSL https://github.com/DevWizardHQ/snapback/releases/download/v2.0.0-beta.1/install.sh | sudo sh -s -- 2.0.0-beta.1
 ```
 
-It checks the download, puts one program in `/usr/local/bin`, and opens the setup. The setup shows what else the server
-needs, which is [rclone](https://rclone.org/install/) 1.57 or newer and the client of your database, and can install that
+It checks the download, puts one program in `/usr/local/bin`, and opens the setup. On systems where `sudo` does not look in
+that folder, such as AlmaLinux, type `sudo /usr/local/bin/snapback` wherever this page says `sudo snapback`.
+
+The setup shows what else the server needs, which is [rclone](https://rclone.org/install/) 1.57 or newer and the client of your database, and can install that
 for you. It shows each command and asks before it runs one.
 
 **For one user only,** leave out `sudo`. Snapback then goes to `~/bin`, keeps its settings in `~/.snapback`, and backs up

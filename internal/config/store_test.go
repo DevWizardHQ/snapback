@@ -161,6 +161,13 @@ func TestNonRootMeetsRootInstall(t *testing.T) {
 	if !errors.Is(err, ErrNeedRoot) || !strings.Contains(err.Error(), "sudo snapback") {
 		t.Errorf("got %v", err)
 	}
+	s.program = filepath.Join(filepath.Dir(s.paths.ConfigDir), "bin", "snapback")
+	if err := errors.Join(os.Mkdir(filepath.Dir(s.program), 0o755), os.WriteFile(s.program, nil, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.Load(); !errors.Is(err, ErrNoConfig) {
+		t.Errorf("a program of the user's own: %v", err)
+	}
 }
 
 func TestUpdateStartsEmptyAndPersists(t *testing.T) {

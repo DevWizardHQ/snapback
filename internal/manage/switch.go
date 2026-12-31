@@ -125,10 +125,10 @@ func cronName(binary string) string {
 	return binary
 }
 
-// cronBinary is what cron starts. As long as v1 has the name, its script must not be given the jobs of v2.
+// cronBinary is what cron starts: the name snapback only when it is v2, and not the script of v1 or nothing.
 func (m *Manager) cronBinary() string {
 	if filepath.Base(m.Self) == besideName {
-		if found, _ := LookAt(m.Binary); found == V1Script {
+		if found, _ := LookAt(m.Binary); found != V2Program {
 			return m.Self
 		}
 	}

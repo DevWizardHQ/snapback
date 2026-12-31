@@ -60,7 +60,14 @@ func (m *Manager) Previous() (*Earlier, error) {
 
 func (m *Manager) Rollback(ctx context.Context) (settingsReplaced bool, err error) {
 	m.step("install", "", 0, 0)
-	return m.install().Rollback(ctx)
+	settingsReplaced, err = m.install().Rollback(ctx)
+	if err != nil || !settingsReplaced {
+		return settingsReplaced, err
+	}
+	if err := m.ApplySchedule(ctx); err != nil {
+		return true, fmt.Errorf("the earlier version and its settings are back, but the schedule still has the newer jobs; run: snapback schedule apply: %w", err)
+	}
+	return true, nil
 }
 
 // Uninstall returns what it removed. Backups in storage always stay.
