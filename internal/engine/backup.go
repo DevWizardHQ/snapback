@@ -65,7 +65,7 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 	case len(m.Missing) > skipped:
 		err = &safeError{text: "the backup is partial; missing: " + failures(m.Missing), err: ErrPartial}
 	case len(failed) > 0:
-		err = &safeError{text: "the backup is good, but not every copy; " + copyFailures(failed), err: ErrCopy}
+		err = &safeError{text: "the backup is good, but not every copy; " + CopyFailures(failed), err: ErrCopy}
 	}
 	run.FailedCopies = failed
 	run.Finished, run.ID, run.Size, run.Missing, run.Result = e.Now(), m.ID, m.Size, m.Missing, m.Result
@@ -81,7 +81,7 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
 	defer cancel()
 	if len(failed) > 0 {
-		e.notify(after, c, sec, job, "copy failed", copyFailures(failed))
+		e.notify(after, c, sec, job, "copy failed", CopyFailures(failed))
 	}
 	switch {
 	case errors.Is(err, ErrCopy):

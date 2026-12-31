@@ -66,7 +66,10 @@ func TestDoctorFinds(t *testing.T) {
 		"no cron service": {func(_ *testing.T, _ *testkit.World, m *Manager) {
 			m.Eng.Now = func() time.Time { return noon.AddDate(0, 0, 3) }
 		}, Bad, "job shop", "cron service", "snapback backup shop"},
-		"a failed backup":    {func(t *testing.T, w *testkit.World, _ *Manager) { ran(t, w, "failed", noon.Add(-time.Hour)) }, Bad, "job shop", "failed", "snapback logs"},
+		"a failed backup": {func(t *testing.T, w *testkit.World, _ *Manager) { ran(t, w, "failed", noon.Add(-time.Hour)) }, Bad, "job shop", "failed", "snapback logs"},
+		"a failed copy": {func(t *testing.T, w *testkit.World, _ *Manager) {
+			must(t, state.Record(w.Paths(), state.Run{Job: "shop", Result: "complete", Started: noon.Add(-time.Hour), FailedCopies: map[string]string{"offsite": "no bucket"}}))
+		}, Bad, "job shop", "offsite: no bucket", "snapback backup shop"},
 		"a disabled job":     {func(t *testing.T, _ *testkit.World, m *Manager) { must(t, m.DisableJob(context.Background(), "shop")) }, Warning, "job shop", "disabled", "snapback job enable shop"},
 		"storage that fails": {func(_ *testing.T, w *testkit.World, _ *Manager) { w.BreakStorage(errors.New("access denied")) }, Bad, "destination main", "access denied", ""},
 		"a full disk":        {func(t *testing.T, w *testkit.World, _ *Manager) { diskSpace(t, 100<<20) }, Warning, "disk", "100.0 MB", ""},

@@ -329,6 +329,10 @@ func TestDestinationIsTestedBeforeSaving(t *testing.T) {
 	}
 }
 
+func failing(err error) func(context.Context, string) error {
+	return func(context.Context, string) error { return err }
+}
+
 func (w *world) backedUp() {
 	w.t.Helper()
 	w.ready()

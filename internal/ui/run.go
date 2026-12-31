@@ -278,8 +278,11 @@ func newBackup(u *env, job string) screen {
 			o.Lines = append(o.Lines, missing(m.Missing)...)
 		}
 		o.Warnings = m.Warnings
-		if errors.Is(err, engine.ErrPartial) {
+		switch {
+		case errors.Is(err, engine.ErrPartial):
 			err = nil
+		case errors.Is(err, engine.ErrCopy):
+			o.Warnings, err = append(o.Warnings, err.Error()), nil
 		}
 		return o, err
 	})

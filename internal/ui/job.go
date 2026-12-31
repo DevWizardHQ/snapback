@@ -41,7 +41,28 @@ func (s *jobScreen) Title() string {
 	if s.at.Server != "" {
 		return s.at.Server + " › " + s.at.Job
 	}
-	return s.at.Job
+	return place(s.at)
+}
+
+// place names a job, and the destination when it is not the main one.
+func place(at engine.Location) string {
+	if at.Server != "" || at.Destination == "" {
+		return at.Job
+	}
+	return at.Job + " › " + at.Destination
+}
+
+// next is the destination after the one that is shown. The main one is empty in a location.
+func (s *jobScreen) next() (name, location string) {
+	if s.status == nil || len(s.status.Job.Destinations) < 2 {
+		return "", ""
+	}
+	all := s.status.Job.Destinations
+	i := (max(0, slices.Index(all, s.at.Destination)) + 1) % len(all)
+	if i == 0 {
+		return all[0], ""
+	}
+	return all[i], all[i]
 }
 
 func (s *jobScreen) Leave() string { return "" }
@@ -68,7 +89,8 @@ func (s *jobScreen) Init() tea.Cmd {
 
 func (s *jobScreen) reload() (cmd tea.Cmd) {
 	s.err, s.changes = nil, s.u.changes
-	s.loading, cmd = load(s.u.tasks, func(ctx context.Context) (engine.Catalog, error) { return s.u.m.Eng.List(ctx, s.at) })
+	at := s.at
+	s.loading, cmd = load(s.u.tasks, func(ctx context.Context) (engine.Catalog, error) { return s.u.m.Eng.List(ctx, at) })
 	return cmd
 }
 
@@ -179,10 +201,18 @@ func (s *jobScreen) key(k string) tea.Cmd {
 			done = "This backup may be pruned again"
 		}
 		return act(s.u, "Saving…", func(ctx context.Context) (string, error) { return done, s.u.m.Eng.Pin(ctx, s.at.Job, id, on) }, nil)
+	case k == "o":
+		name, to := s.next()
+		if name == "" {
+			return nil
+		}
+		s.at.Destination, s.read, s.catalog = to, false, engine.Catalog{}
+		s.show()
+		return s.reload()
 	case k == "b":
 		return backUp(s.u, *s.status)
 	case k == "p":
-		return push(newPrune(s.u, s.at.Job))
+		return push(newPrune(s.u, s.at))
 	case k == "e":
 		return edit(s.u, *s.status)
 	case k == "t":
@@ -210,6 +240,8 @@ func (s *jobScreen) Keys() []key.Binding {
 	add(e != nil, "d", "Download")
 	add(own && s.status != nil && s.status.Job.Enabled, "e", "Edit")
 	add(own && s.status != nil && !s.status.Job.Enabled, "e", "Enable")
+	other, _ := s.next()
+	add(other != "", "o", "Look in "+other)
 	add(own, "t", "Test")
 	add(own, "x", "More")
 	add(s.err != nil, "ctrl+r", "Read again")
@@ -226,7 +258,7 @@ func (s *jobScreen) view(width, height int) string {
 		if !j.Enabled {
 			state = "disabled; would run " + state
 		}
-		top = append(top, faint.Render("   "+state), faint.Render("   keeps "+retentionText(j.Retention)), "")
+		top = append(top, faint.Render("   "+state), faint.Render("   keeps "+retentionText(j.Rules(s.at.Destination))), "")
 	}
 	switch {
 	case s.err != nil:

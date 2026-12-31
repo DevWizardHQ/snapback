@@ -2,6 +2,7 @@
 package config
 
 import (
+	"maps"
 	"slices"
 	"time"
 )
@@ -71,6 +72,38 @@ func (j Job) Rules(destination string) Retention {
 		return r
 	}
 	return j.Retention
+}
+
+// WithRules sets the retention rules for one of the job's destinations.
+func (j Job) WithRules(destination string, r Retention) Job {
+	j.CopyRetention = maps.Clone(j.CopyRetention)
+	switch {
+	case destination == "" || destination == j.Destinations[0]:
+		j.Retention = r
+	case r == j.Retention:
+		delete(j.CopyRetention, destination)
+	default:
+		if j.CopyRetention == nil {
+			j.CopyRetention = map[string]Retention{}
+		}
+		j.CopyRetention[destination] = r
+	}
+	return j.tidy()
+}
+
+// WithDestinations replaces the destinations; the first one is the main one.
+func (j Job) WithDestinations(names []string) Job {
+	j.Destinations = names
+	j.CopyRetention = maps.Clone(j.CopyRetention)
+	maps.DeleteFunc(j.CopyRetention, func(name string, _ Retention) bool { return !slices.Contains(names[1:], name) })
+	return j.tidy()
+}
+
+func (j Job) tidy() Job {
+	if len(j.CopyRetention) == 0 {
+		j.CopyRetention = nil
+	}
+	return j
 }
 
 type Encryption struct {

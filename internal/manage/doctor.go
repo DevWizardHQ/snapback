@@ -174,6 +174,8 @@ func (m *Manager) lookAtJobs(ctx context.Context, add adder) {
 			add(Bad, name, "a backup is overdue; is the cron service of this server running?", m.Typed("backup "+s.Name))
 		case s.Last != nil && s.Last.Result != manifest.Complete:
 			add(Bad, name, fmt.Sprintf("the last backup, of %s, is %s", timeText(s.Last), s.Last.Result), m.Typed("logs"))
+		case s.Last != nil && len(s.Last.FailedCopies) > 0:
+			add(Bad, name, fmt.Sprintf("the last backup, of %s, is not in every destination: %s", timeText(s.Last), engine.CopyFailures(s.Last.FailedCopies)), m.Typed("backup "+s.Name))
 		case s.Last == nil:
 			add(Fine, name, "it has made no backup yet", "")
 		default:

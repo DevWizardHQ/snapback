@@ -296,6 +296,20 @@ size, but never the newest `--last` ones.
 Pruning runs after every complete backup, and never after a failed or partial one. The newest complete backup, pinned
 backups (`snapback pin shop <id>`), v1 ZIP files and files Snapback did not make are never deleted by it.
 
+### Copies in other places
+
+A job can put each backup in more than one destination, so that you still have it when a storage account is lost:
+
+```bash
+sudo snapback job edit shop --destination main --destination offsite
+sudo snapback job edit shop --retention-for offsite --daily 0 --weekly 0 --monthly 24
+sudo snapback restore shop --destination offsite --db shop:shop_copy
+```
+
+The first one is the main destination. When it fails, the backup fails. When only a copy fails, the backup is good, you get
+a message, the exit code is `3`, and the next backup brings the missing copies there. Each destination can have its own
+counts, is pruned on its own, and a pinned backup is safe in all of them.
+
 ## Security
 
 Every backup is encrypted on your server before it is uploaded. You choose how for each job:
@@ -348,6 +362,7 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `--json` | `list` | Print JSON. |
 | `--all-servers` | `list` | List every server found in the destination. |
 | `--server NAME-ID`, `--destination NAME` | `list`, `download`, `verify`, `restore` | Look at another server or destination. |
+| `--destination NAME` | `prune` | Prune only this destination of the job. |
 | `--dry-run` | `prune` | Only show what would be deleted. |
 | `--v1 FILE` | `prune` | Delete this v1 ZIP instead. Can be repeated. |
 | `--yes` | `prune`, `restore` and others | Do not ask. |
@@ -395,7 +410,8 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `--path`, `--exclude`, `--follow-symlinks` | Files to back up. |
 | `--source NAME` | Which source the flags describe, when a job has several. A new name adds one. |
 | `--remove-source NAME` | Remove a source (`edit` only). |
-| `--destination NAME` | Where the backups go. |
+| `--destination NAME` | Where the backups go. Repeat it for [copies](#copies-in-other-places), the main destination first. |
+| `--retention-for NAME` | The counts given are for the copies in this destination; `--same-retention` goes back to the main ones. |
 | `--schedule "0 2 * * *"` | When to run. Empty means by hand only. |
 | `--encryption password` or `--encryption key` | How backups are locked. |
 | `--backup-password-file` | Your own backup password instead of a generated one. |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,6 +126,8 @@ func (d *dashboard) last(s manage.Status) string {
 		return warn("overdue, last " + when(s.Good.Started, now))
 	case s.Last == nil:
 		return faint.Render("never")
+	case len(s.Last.FailedCopies) > 0:
+		return warn("copy failed " + when(s.Last.Started, now))
 	case s.Last.Result == manifest.Complete:
 		return good(pad(when(s.Last.Started, now), 16)+"  ") + engine.SizeText(s.Last.Size)
 	case s.Last.Result == manifest.Partial:
@@ -246,7 +249,7 @@ func (d *dashboard) key(k string) tea.Cmd {
 	case "r":
 		return push(newRestore(d.u, engine.Location{Job: s.Name}, ""))
 	case "p":
-		return push(newPrune(d.u, s.Name))
+		return push(newPrune(d.u, engine.Location{Job: s.Name}))
 	case "e":
 		return edit(d.u, *s)
 	}
@@ -318,6 +321,11 @@ func (d *dashboard) problem() string {
 	case s.Last.Result != manifest.Complete:
 		out = append(out, s.Last.Error)
 	}
+	if s.Last != nil {
+		for _, name := range slices.Sorted(maps.Keys(s.Last.FailedCopies)) {
+			out = append(out, "copy to "+name+": "+s.Last.FailedCopies[name])
+		}
+	}
 	if k := d.u.kept[s.Name]; k.err != nil {
 		out = append(out, "storage: "+d.u.text(k.err))
 	}
@@ -355,7 +363,7 @@ func (d *dashboard) view(width, height int) string {
 		if s.Job.Enabled {
 			seen++
 		}
-		if s.Overdue || s.Job.Enabled && s.Last != nil && s.Last.Result != manifest.Complete {
+		if s.Overdue || s.Job.Enabled && s.Last != nil && (s.Last.Result != manifest.Complete || len(s.Last.FailedCopies) > 0) {
 			failed++
 		}
 	}

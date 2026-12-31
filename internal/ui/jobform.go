@@ -39,6 +39,7 @@ type jobValues struct {
 	Paths, Excludes             []string // the last one is empty, for another entry
 	Follow                      bool
 	Destination                 string
+	Copies                      []string
 	Kind, Time, Custom          string
 	WeekDay, MonthDay, Every    string
 	Encrypt, Own, Again, Public string
@@ -71,7 +72,7 @@ func readJob(u *env, name string, j config.Job) *jobForm {
 		v.Time = "02:00"
 	}
 	if len(j.Destinations) > 0 {
-		v.Destination = j.Destinations[0]
+		v.Destination, v.Copies = j.Destinations[0], slices.Clone(j.Destinations[1:])
 	}
 	r := j.Retention
 	for i, n := range []int{r.Last, r.Daily, r.Weekly, r.Monthly, r.Yearly} {
@@ -382,7 +383,26 @@ func (f *jobForm) destination() []page {
 			return nil
 		}
 		return push(newDestination(f.u, "", func(name string) tea.Cmd { v.Destination = name; return pop() }))
-	}}}
+	}}, {title: "Destination", skip: func() bool { return len(f.others()) == 0 }, info: func() string {
+		return "Copies protect you when " + clean(v.Destination) + " is lost. A copy that fails is made up for by the next backup."
+	}, fields: one(func() huh.Field {
+		var options []huh.Option[string]
+		for _, name := range f.others() {
+			options = append(options, huh.NewOption(name, name))
+		}
+		return chooseMany("Copies in other places? Choose with the space key, or none", &v.Copies, options).Validate(func([]string) error { return nil })
+	})}}
+}
+
+// others are the destinations that may hold a copy.
+func (f *jobForm) others() []string {
+	c, _, _, _ := f.u.m.Settings()
+	return slices.DeleteFunc(manage.Sorted(c.Destinations), func(name string) bool { return name == f.v.Destination })
+}
+
+func (f *jobForm) destinations() []string {
+	copies := slices.DeleteFunc(slices.Clone(f.v.Copies), func(name string) bool { return name == f.v.Destination })
+	return append([]string{f.v.Destination}, copies...)
 }
 
 func (f *jobForm) schedule() []page {
@@ -554,8 +574,8 @@ func (f *jobForm) notify(skip func() bool) []page {
 
 // apply writes everything but the sources and the encryption into the job.
 func (f *jobForm) apply() config.Job {
-	j := f.v.Job
-	j.Destinations, j.Schedule, j.Retention = []string{f.v.Destination}, f.cron(), f.keep()
+	j := f.v.Job.WithDestinations(f.destinations())
+	j.Schedule, j.Retention = f.cron(), f.keep()
 	return j
 }
 
@@ -578,7 +598,7 @@ func (f *jobForm) review() string {
 	for _, s := range f.sources() {
 		lines = append(lines, [2]string{"Back up", sourceText(s)})
 	}
-	lines = append(lines, [2]string{"Where to", f.v.Destination}, [2]string{"When", scheduleText(j.Schedule)},
+	lines = append(lines, [2]string{"Where to", strings.Join(j.Destinations, ", ")}, [2]string{"When", scheduleText(j.Schedule)},
 		[2]string{"Locked with", map[string]string{"password": "a new password", "own": "your own password", "key": "a new key pair", "public": "your public key"}[f.v.Encrypt]},
 		[2]string{"Keep", retentionText(j.Retention)})
 	var out []string
@@ -636,11 +656,14 @@ func newJobParts(u *env, name string) screen {
 		if j.NotifySuccess {
 			tell = "after every backup"
 		}
-		return append(out, row{id: "destination", cells: []string{"Destination", strings.Join(j.Destinations, ", ")}},
+		out = append(out, row{id: "destination", cells: []string{"Destination", strings.Join(j.Destinations, ", ")}},
 			row{id: "schedule", cells: []string{"Schedule", scheduleText(j.Schedule)}},
 			row{id: "encryption", cells: []string{"Encryption", clean(lock)}},
-			row{id: "retention", cells: []string{"Retention", retentionText(j.Retention)}},
-			row{id: "notify", cells: []string{"Notifications", tell}})
+			row{id: "retention", cells: []string{"Retention", retentionText(j.Retention)}})
+		for _, name := range j.Destinations[1:] {
+			out = append(out, row{id: "retention " + name, cells: []string{"Retention of " + name, retentionText(j.Rules(name))}})
+		}
+		return append(out, row{id: "notify", cells: []string{"Notifications", tell}})
 	}, actions: []action{
 		{"enter", "Change", true, func(id string) tea.Cmd { return push(newJobPart(u, name, id)) }},
 		{"n", "Add databases or files", false, func(string) tea.Cmd { return push(newJobPart(u, name, "")) }},
@@ -667,7 +690,12 @@ func newJobParts(u *env, name string) screen {
 func newJobPart(u *env, name, part string) screen {
 	c, _, _, _ := u.m.Settings()
 	old, exists := c.Jobs[name]
-	f, n := readJob(u, name, old), &notice{}
+	copied, isCopy := strings.CutPrefix(part, "retention ")
+	start := old
+	if isCopy {
+		start.Retention = old.Rules(copied)
+	}
+	f, n := readJob(u, name, start), &notice{}
 	source, isSource := strings.CutPrefix(part, "source ")
 	at := slices.IndexFunc(old.Sources, func(s config.Source) bool { return s.Name == source })
 	if !exists || isSource && at < 0 {
@@ -699,6 +727,9 @@ func newJobPart(u *env, name, part string) screen {
 	case part == "encryption":
 		pages = f.encryption()
 		change = func(ch *manage.JobChange) { f.given(ch) }
+	case isCopy:
+		pages = f.retention()
+		change = func(ch *manage.JobChange) { ch.Job = old.WithRules(copied, f.keep()) }
 	case part == "retention":
 		pages = f.retention()
 	default:

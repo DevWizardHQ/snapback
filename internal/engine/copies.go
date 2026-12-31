@@ -196,7 +196,8 @@ func verifyUpload(ctx context.Context, store storage.Store, name string, size in
 	return nil
 }
 
-func copyFailures(failed map[string]string) string {
+// CopyFailures is one line about the destinations that failed.
+func CopyFailures(failed map[string]string) string {
 	var out []string
 	for _, name := range slices.Sorted(maps.Keys(failed)) {
 		out = append(out, name+": "+failed[name])

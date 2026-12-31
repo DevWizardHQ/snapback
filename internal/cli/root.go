@@ -90,7 +90,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	switch {
 	case !a.started, errors.As(err, &u):
 		return exitUsage
-	case errors.Is(err, engine.ErrPartial):
+	case incomplete(err):
 		return exitPartial
 	}
 	return exitFailed
