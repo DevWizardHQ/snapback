@@ -447,3 +447,26 @@ func TestSettingsAreRestoredAfterTheData(t *testing.T) {
 		t.Errorf("got %v, %q", x.db.data, warned)
 	}
 }
+
+func TestContentsOfLocalFile(t *testing.T) {
+	x, m := seeded(t)
+	file := filepath.Join(t.TempDir(), m.Archive)
+	must(t, os.WriteFile(file, x.store.objects[shopDir+m.Archive], 0o600))
+	r := RestoreRequest{LocalFile: file}
+	if _, err := x.Contents(ctx, r); !errors.Is(err, ErrNeedKey) {
+		t.Errorf("got %v", err)
+	}
+	wrong, err := crypt.PasswordOpener("wrong")
+	must(t, err)
+	r.Opener = &wrong
+	if _, err := x.Contents(ctx, r); !errors.Is(err, crypt.ErrWrongKey) {
+		t.Errorf("got %v", err)
+	}
+	must(t, os.Remove(x.Paths.Config()))
+	r.Opener = x.opener()
+	items, err := x.Contents(ctx, r)
+	must(t, err)
+	if len(items) != 2 || items[0].Name != "shop" || items[1].Name != "blog" || items[0].Source != "db" {
+		t.Errorf("got %+v", items)
+	}
+}

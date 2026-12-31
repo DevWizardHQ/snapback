@@ -1,7 +1,10 @@
 // Package config holds the settings and secrets files.
 package config
 
-import "slices"
+import (
+	"slices"
+	"time"
+)
 
 type Config struct {
 	Version      int                    `toml:"version"`
@@ -52,6 +55,7 @@ type Job struct {
 	V1Prefix      string     `toml:"v1_prefix,omitempty"`
 	Encryption    Encryption `toml:"encryption"`
 	Retention     Retention  `toml:"retention"`
+	Since         time.Time  `toml:"since,omitempty"` // when it was last enabled or its schedule changed
 	Sources       []Source   `toml:"sources"`
 }
 

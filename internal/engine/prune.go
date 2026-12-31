@@ -14,33 +14,48 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/storage"
 )
 
-// PlanPrune changes nothing. Without rules it uses the job's saved ones.
-func (e *Engine) PlanPrune(ctx context.Context, job string, r *config.Retention) (retention.Plan, error) {
-	p, err := e.open(Location{Job: job})
-	if err != nil {
-		return retention.Plan{}, err
-	}
-	if r != nil {
-		if err := r.Validate(); err != nil {
-			return retention.Plan{}, err
-		}
-	}
-	plan, err := e.plan(ctx, p, r)
-	return plan, e.safe(err)
+// Pruner lists the backups once, so rules can be tried without asking storage again.
+type Pruner struct {
+	catalog Catalog
+	rules   config.Retention
+	now     time.Time
 }
 
-func (e *Engine) plan(ctx context.Context, p place, r *config.Retention) (retention.Plan, error) {
+func (e *Engine) Pruner(ctx context.Context, job string) (*Pruner, error) {
+	p, err := e.open(Location{Job: job})
+	if err != nil {
+		return nil, err
+	}
+	out, err := e.pruner(ctx, p)
+	return out, e.safe(err)
+}
+
+func (e *Engine) pruner(ctx context.Context, p place) (*Pruner, error) {
 	c, err := e.list(ctx, p)
+	return &Pruner{catalog: c, rules: p.config.Jobs[p.Job].Retention, now: e.Now()}, err
+}
+
+func (p *Pruner) Rules() config.Retention { return p.rules }
+
+// PlanPrune changes nothing. Without rules it uses the job's saved ones.
+func (e *Engine) PlanPrune(ctx context.Context, job string, r *config.Retention) (retention.Plan, error) {
+	p, err := e.Pruner(ctx, job)
 	if err != nil {
 		return retention.Plan{}, err
 	}
-	rules := p.config.Jobs[p.Job].Retention
-	if r != nil {
-		rules = *r
+	if r == nil {
+		r = &p.rules
+	}
+	return p.Plan(*r)
+}
+
+func (p *Pruner) Plan(rules config.Retention) (retention.Plan, error) {
+	if err := rules.Validate(); err != nil {
+		return retention.Plan{}, err
 	}
 	var good []retention.Backup
 	var leftovers []retention.Decision
-	for _, entry := range c.Entries {
+	for _, entry := range p.catalog.Entries {
 		b := retention.Backup{ID: entry.ID, Time: entry.Started, Size: entry.Size, Partial: entry.Result == manifest.Partial, Pinned: entry.Pinned}
 		switch {
 		case entry.Broken == "":
@@ -50,7 +65,7 @@ func (e *Engine) plan(ctx context.Context, p place, r *config.Retention) (retent
 			leftovers = append(leftovers, retention.Decision{Backup: b, Reasons: []string{archiveMissing}})
 		}
 	}
-	plan := retention.Decide(good, rules, e.Now(), time.Local)
+	plan := retention.Decide(good, rules, p.now, time.Local)
 	plan.Decisions = append(plan.Decisions, leftovers...)
 	return plan, nil
 }
@@ -102,7 +117,11 @@ func (e *Engine) pruneSaved(ctx context.Context, c config.Config, sec config.Sec
 	if err != nil {
 		return "", err
 	}
-	plan, err := e.plan(ctx, p, nil)
+	list, err := e.pruner(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	plan, err := list.Plan(list.rules)
 	if err != nil {
 		return "", err
 	}

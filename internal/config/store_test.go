@@ -8,6 +8,9 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
 
 	"github.com/DevWizardHQ/snapback/internal/paths"
 )
@@ -190,5 +193,16 @@ func TestSecretsAll(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("%s missing from %q", want, got)
 		}
+	}
+}
+
+func TestJobWithoutSinceWritesNoLine(t *testing.T) {
+	b, err := toml.Marshal(Job{})
+	if err != nil || strings.Contains(string(b), "since") {
+		t.Errorf("got %v\n%s", err, b)
+	}
+	at := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	if b, _ = toml.Marshal(Job{Since: at}); !strings.Contains(string(b), "since = 2026-07-01") {
+		t.Errorf("got %s", b)
 	}
 }

@@ -34,13 +34,14 @@ func (m *Manager) SaveJob(ctx context.Context, name string, ch JobChange, isNew 
 	}
 	m.Eng.Redactor.Add(ch.BackupPassword)
 	err := m.Eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
-		_, exists := c.Jobs[name]
+		old, exists := c.Jobs[name]
 		switch {
 		case isNew && exists:
 			return fmt.Errorf("job %s exists; change it with: snapback job edit %s", name, name)
 		case !isNew && !exists:
 			return missingJob(name)
 		}
+		ch.Job.Since = m.since(old, ch.Job)
 		put(&c.Jobs, map[string]config.Job{name: ch.Job})
 		for source, password := range ch.DBPasswords {
 			put(&s.Databases, map[string]string{name + "/" + source: password})
@@ -68,12 +69,21 @@ func (m *Manager) changeJob(name string, f func(*config.Job) error) error {
 		if !ok {
 			return missingJob(name)
 		}
+		old := j
 		if err := f(&j); err != nil {
 			return err
 		}
+		j.Since = m.since(old, j)
 		c.Jobs[name] = j
 		return nil
 	})
+}
+
+func (m *Manager) since(old, now config.Job) time.Time {
+	if now.Enabled && (!old.Enabled || old.Schedule != now.Schedule) {
+		return m.Eng.Now().UTC().Truncate(time.Second)
+	}
+	return old.Since
 }
 
 func WrongPassword(want, got string) string {

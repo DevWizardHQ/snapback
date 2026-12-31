@@ -172,6 +172,19 @@ type contents struct {
 	password string
 }
 
+// Contents lists the databases in a local backup file. Files are chosen by path.
+func (e *Engine) Contents(ctx context.Context, r RestoreRequest) ([]manifest.Item, error) {
+	c, sec, err := e.load()
+	if err != nil && !errors.Is(err, config.ErrNoConfig) {
+		return nil, err
+	}
+	b, err := e.locate(ctx, c, sec, r)
+	if err != nil {
+		return nil, e.safe(err)
+	}
+	return b.items, nil
+}
+
 func isZip(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".zip") }
 
 func (e *Engine) locate(ctx context.Context, c config.Config, sec config.Secrets, r RestoreRequest) (*contents, error) {

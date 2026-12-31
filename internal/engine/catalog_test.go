@@ -295,3 +295,42 @@ func TestBrowseOtherServers(t *testing.T) {
 		t.Error("accepted a path as server")
 	}
 }
+
+func TestPrunerAsksStorageOnce(t *testing.T) {
+	x := newEnv(t)
+	for d := range 3 {
+		x.backupAt(day(d + 1))
+	}
+	x.log.ops = nil
+	syncs := 0
+	p, err := x.Pruner(ctx, "shop")
+	must(t, err)
+	syncs = len(x.log.ops)
+	for _, last := range []int{1, 2, 3} {
+		got, err := p.Plan(config.Retention{Last: last})
+		must(t, err)
+		plain, err := x.PlanPrune(ctx, "shop", &config.Retention{Last: last})
+		must(t, err)
+		if !reflect.DeepEqual(got, plain) {
+			t.Errorf("last %d: got %+v, want %+v", last, got, plain)
+		}
+		kept := 0
+		for _, d := range got.Decisions {
+			if d.Keep {
+				kept++
+			}
+		}
+		if kept != last {
+			t.Errorf("last %d keeps %d", last, kept)
+		}
+	}
+	if syncs != 1 || len(x.log.ops) != 4 {
+		t.Errorf("%d listings, then %v", syncs, x.log.ops)
+	}
+	if _, err := p.Plan(config.Retention{}); err == nil {
+		t.Error("a plan that keeps nothing was accepted")
+	}
+	if p.Rules() != config.DefaultRetention() {
+		t.Errorf("got %+v", p.Rules())
+	}
+}

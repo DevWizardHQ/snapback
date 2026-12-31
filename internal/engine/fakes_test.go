@@ -157,6 +157,7 @@ func (s *memStore) Download(ctx context.Context, name, local string, _ storage.P
 }
 
 func (s *memStore) Sync(_ context.Context, dir, pattern, localDir string) error {
+	s.add("sync %s", dir)
 	if err := s.failure("sync", dir); err != nil {
 		return err
 	}
