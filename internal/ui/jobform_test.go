@@ -219,7 +219,7 @@ func part(u *uiTest, name string) *uiTest {
 	u.t.Helper()
 	u.press("e").wait("Retention", "Encryption")
 	for range 12 {
-		if strings.Contains(u.line("▸"), name) {
+		if strings.Contains(u.line("▸"), "▸ "+name) {
 			return u.press("enter")
 		}
 		u.press("down")

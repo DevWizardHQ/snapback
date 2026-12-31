@@ -386,14 +386,18 @@ func TestPruneOnRealStorage(t *testing.T) {
 	m.addDestination()
 	m.ok("job", "add", "shop", "--path", m.files(), "--backup-password-file", m.secret(backupPassword),
 		"--last", "4", "--daily", "0", "--weekly", "0", "--monthly", "0", "--yearly", "0")
+	var all []string // oldest first; names made in one second do not sort by age
 	for range 4 {
 		m.ok("backup")
+		for _, id := range m.backups() {
+			if !slices.Contains(all, id) {
+				all = append(all, id)
+			}
+		}
 	}
-	all := m.backups()
 	if len(all) != 4 {
 		t.Fatalf("got %v", all)
 	}
-	slices.Sort(all)
 	m.ok("pin", "shop", all[0])
 	m.ok("job", "edit", "shop", "--last", "1")
 	m.ok("prune", "shop", "--dry-run")
@@ -401,9 +405,10 @@ func TestPruneOnRealStorage(t *testing.T) {
 		t.Fatalf("a dry run deleted: %v", got)
 	}
 	m.ok("prune", "shop", "--yes")
-	got := m.backups()
+	got, want := m.backups(), []string{all[0], all[3]}
 	slices.Sort(got)
-	if !slices.Equal(got, []string{all[0], all[3]}) {
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
 		t.Errorf("got %v from %v", got, all)
 	}
 	m.ok("verify", "shop", all[3])
