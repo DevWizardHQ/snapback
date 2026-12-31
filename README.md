@@ -308,7 +308,8 @@ sudo snapback restore shop --destination offsite --db shop:shop_copy
 
 The first one is the main destination. When it fails, the backup fails. When only a copy fails, the backup is good, you get
 a message, the exit code is `3`, and the next backup brings the missing copies there. Each destination can have its own
-counts, is pruned on its own, and a pinned backup is safe in all of them.
+counts, is pruned on its own, and a pinned backup is safe in all of them. A destination that you take out of the job
+loses its own counts, so give them again with `--retention-for` when you add it back.
 
 ### Try backups by themselves
 
