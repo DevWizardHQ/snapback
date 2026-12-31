@@ -25,6 +25,9 @@ func (p Paths) Secrets() string { return filepath.Join(p.ConfigDir, "secrets.tom
 func (p Paths) Work() string    { return filepath.Join(p.StateDir, "work") }
 func (p Paths) Safety() string  { return filepath.Join(p.StateDir, "safety") }
 
+// Previous holds the program and settings from before the last update.
+func (p Paths) Previous() string { return filepath.Join(p.StateDir, "previous") }
+
 func (p Paths) Ensure() error {
 	for _, d := range []string{p.ConfigDir, p.StateDir, p.LogDir, p.Work(), p.Safety()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -755,5 +756,26 @@ func TestListCleansServerNames(t *testing.T) {
 		Incomplete: []storage.Object{{Name: "half\x1b[2J"}}, V1: []storage.Object{{Name: "old\x1b[2J"}}}})
 	if got := out.String(); strings.Contains(got, "\x1b") || strings.Count(got, "·[2J") != 4 {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestSelfCheck(t *testing.T) {
+	w := newWorld(t)
+	want := fmt.Sprintf("ok %s %d\n", engine.Version, config.CurrentVersion)
+	if r := w.ok("self-check"); r.out != want {
+		t.Errorf("no settings: got %q", r.out)
+	}
+	w.ready()
+	before, err := os.ReadFile(w.Paths().Config())
+	must(t, err)
+	if r := w.ok("self-check"); r.out != want {
+		t.Errorf("got %q", r.out)
+	}
+	if after, _ := os.ReadFile(w.Paths().Config()); !bytes.Equal(before, after) {
+		t.Error("the settings changed")
+	}
+	must(t, os.WriteFile(w.Paths().Config(), append(before, "\n[unknown]\n"...), 0o600))
+	if r := w.do(nil, "self-check"); r.code != 1 || !strings.Contains(r.err, "unknown") {
+		t.Errorf("got %+v", r)
 	}
 }
