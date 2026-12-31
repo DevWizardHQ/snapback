@@ -24,7 +24,9 @@ type page struct {
 	warn   func() string // a question before going on
 	check  func() job    // reads the values, then runs apart from them; the form stays here when it fails
 	busy   string
-	info   string // stands above the fields
+	info   func() string  // stands above the fields
+	open   func() tea.Cmd // may show another screen instead of going on
+	again  func() bool    // shows the page once more, with its last field active
 }
 
 // job may take long. What it finds goes into the values by the returned function.
@@ -41,12 +43,17 @@ type form struct {
 	before  string
 	pages   []page
 	done    func() tea.Cmd
+	save    func() job // after the last page; nil when there is nothing to save
+	saving  bool
 	at      int
 	visited []int
 	huh     *huh.Form
 	err     string
 	loading int
 	busy    bool
+	toLast  bool
+	tried   bool   // the person wanted to go on
+	leave   string // the question before leaving, whatever was changed
 	width   int
 	height  int
 }
@@ -81,6 +88,9 @@ func (f *form) Title() string {
 func (f *form) typing() bool { return true }
 
 func (f *form) Leave() string {
+	if f.leave != "" {
+		return f.leave
+	}
 	if fmt.Sprintf("%v", f.values) != f.before {
 		return "Discard the changes?"
 	}
@@ -91,12 +101,19 @@ func (f *form) Init() tea.Cmd { return f.build() }
 
 // build makes the fields new from the values, because a completed huh form cannot be used again.
 func (f *form) build() tea.Cmd {
-	f.busy = false
+	f.busy, f.saving, f.tried = false, false, false
 	fields := f.pages[f.at].fields()
 	f.huh = huh.NewForm(huh.NewGroup(fields...)).WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return formTheme() })).WithShowHelp(false).WithShowErrors(false)
-	cmd := f.huh.Init()
+	cmds := []tea.Cmd{f.huh.Init()}
 	f.size()
-	return cmd
+	if f.toLast {
+		f.toLast = false
+		for range len(fields) - 1 {
+			_, cmd := f.huh.Update(huh.NextField())
+			cmds = append(cmds, cmd)
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 func (f *form) size() {
@@ -149,12 +166,16 @@ func (f *form) Update(msg tea.Msg) (screen, tea.Cmd) {
 		if msg.Value != nil {
 			msg.Value()
 		}
+		if f.saving {
+			return f, f.done()
+		}
 		return f, f.advance()
 	case tea.KeyPressMsg, tea.PasteMsg:
 		if f.busy {
 			return f, nil
 		}
-		f.err = ""
+		k, ok := msg.(tea.KeyPressMsg)
+		f.err, f.tried = "", ok && (k.Code == tea.KeyEnter || k.Code == tea.KeyTab)
 	}
 	return f, f.update(msg)
 }
@@ -176,19 +197,38 @@ func (f *form) update(msg tea.Msg) tea.Cmd {
 }
 
 func (f *form) proceed() tea.Cmd {
-	check := f.pages[f.at].check
+	p := f.pages[f.at]
+	if p.open != nil {
+		if cmd := p.open(); cmd != nil {
+			return cmd
+		}
+	}
+	if p.again != nil && p.again() {
+		f.toLast = true
+		return f.build()
+	}
+	check := p.check
 	if check == nil {
 		return f.advance()
 	}
+	return f.run(check())
+}
+
+func (f *form) run(j job) (cmd tea.Cmd) {
 	f.busy, f.err = true, ""
-	var cmd tea.Cmd
-	f.loading, cmd = load(f.u.tasks, check())
+	f.loading, cmd = load(f.u.tasks, j)
 	return cmd
 }
 
 func (f *form) advance() tea.Cmd {
 	next := f.next()
 	if next == len(f.pages) {
+		if f.save != nil {
+			if j := f.save(); j != nil {
+				f.saving = true
+				return f.run(j)
+			}
+		}
 		return f.done()
 	}
 	f.visited = append(f.visited, f.at)
@@ -199,8 +239,8 @@ func (f *form) advance() tea.Cmd {
 func (f *form) View(width, height int) string {
 	p := f.pages[f.at]
 	var above, below []string
-	if p.info != "" {
-		above = append(strings.Split(wrap(p.info, width, "  "), "\n"), "")
+	if p.info != nil {
+		above = append(strings.Split(wrap(p.info(), width, "  "), "\n"), "")
 	}
 	switch {
 	case f.busy:
@@ -211,7 +251,7 @@ func (f *form) View(width, height int) string {
 		below = []string{"", "  " + accent.Render("▸ "+text)}
 	case f.err != "":
 		below = strings.Split(wrap(bad(f.err), width, "  "), "\n")
-	default:
+	case f.tried: // a list says "choose one" before the person could
 		for _, err := range f.huh.Errors() {
 			below = append(below, strings.Split(wrap(bad(cleanLines(err.Error())), width, "  "), "\n")...)
 		}
@@ -262,7 +302,7 @@ var formTheme = sync.OnceValue(func() *huh.Styles {
 	for _, s := range []*huh.FieldStyles{&t.Focused, &t.Blurred} {
 		s.Title = bold
 		s.Description = faint
-		s.ErrorIndicator = red.SetString(" ✗")
+		s.ErrorIndicator = lipgloss.NewStyle()
 		s.SelectSelector = accent.SetString("▸ ")
 		s.MultiSelectSelector = accent.SetString("▸ ")
 		s.SelectedOption = accent
@@ -324,7 +364,7 @@ func newName(taken func(string) bool) func(string) error {
 // typeName goes on only after the person typed the name of what will change.
 func typeName(u *env, title, text, name string, then func() tea.Cmd) screen {
 	var typed string
-	f := newForm(u, title, new(string), []page{{info: warn(text), fields: one(func() huh.Field {
+	f := newForm(u, title, new(string), []page{{info: func() string { return warn(text) }, fields: one(func() huh.Field {
 		return input("Type "+name+" to go on", "", &typed, func(s string) error {
 			if s != name {
 				return errors.New("Type " + name + " to go on, or press esc")

@@ -49,6 +49,7 @@ type env struct {
 	tasks *tasks
 	now   func() time.Time
 	kept  map[string]kept
+	made  string // a new job, which the dashboard selects
 }
 
 type (

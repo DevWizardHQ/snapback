@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -78,6 +79,9 @@ func (d *dashboard) show() {
 		rows[i] = row{id: s.Name, cells: []string{s.Name, d.last(s), next, d.keptText(s)}}
 	}
 	d.table.set(rows)
+	if i := slices.IndexFunc(rows, func(r row) bool { return r.id == d.u.made }); i >= 0 {
+		d.table.at, d.u.made = i, ""
+	}
 }
 
 func unproven(s manage.Status) string {

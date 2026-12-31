@@ -17,8 +17,6 @@ func (s stub) Keys() []key.Binding              { return nil }
 func (s stub) Leave() string                    { return "" }
 
 func firstScreen(u *env) screen                       { return newDashboard(u) }
-func newJobForm(*env, string) screen                  { return stub{"job form"} }
-func newProof(*env, string) screen                    { return stub{"proof"} }
 func newExport(*env) screen                           { return stub{"export"} }
 func newImport(*env) screen                           { return stub{"import"} }
 func newLogs(*env) screen                             { return stub{"logs"} }
