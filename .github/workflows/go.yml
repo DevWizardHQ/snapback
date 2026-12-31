@@ -83,7 +83,8 @@ jobs:
       - name: Start servers
         run: |
           docker run -d --name db -e ${{ matrix.env }} -p ${{ matrix.port }}:${{ matrix.port }} ${{ matrix.image }}
-          docker run -d --name minio -e MINIO_ROOT_USER=snapback -e MINIO_ROOT_PASSWORD=snapback-secret -p 9000:9000 minio/minio server /data
+          mkdir -p /tmp/s3
+          docker run -d --name s3 -p 9000:7070 -v /tmp/s3:/data -e ROOT_ACCESS_KEY=snapback -e ROOT_SECRET_KEY=snapback-secret versity/versitygw:v1.12.0 posix /data
       - name: Install tools
         run: |
           if [ "${{ matrix.db }}" = postgres ]; then
@@ -112,4 +113,6 @@ jobs:
           go test -tags integration ./internal/dbdump ./internal/storage ./test/...
       - name: Server log
         if: failure()
-        run: docker logs db | tail -50
+        run: |
+          docker logs db | tail -50
+          docker logs s3 | tail -50
