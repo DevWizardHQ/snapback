@@ -2,6 +2,16 @@
 
 All notable changes to Snapback will be documented in this file.
 
+## v2.0.1 - 2026-12-31
+
+On a very busy server, Snapback no longer says that rclone has to be installed again when it only answers slowly.
+
+### Changelog
+
+#### Fixes
+
+* d0cf238: fix: do not report rclone as missing on a busy server (@iqbalhasandev)
+
 ## v2.0.0 - 2026-12-31
 
 Snapback 2 is a full rewrite as one small program, with a terminal interface.
