@@ -102,6 +102,20 @@ func (m *Manager) ReadExport(file, password string) (*Bundle, error) {
 	return &in, in.Config.Validate()
 }
 
+// NewCommands lists the commands of the file that this server does not have yet, because they will run as this user.
+func (m *Manager) NewCommands(b *Bundle) (out []string) {
+	c, _, _, _ := m.Settings()
+	for _, name := range Sorted(b.Jobs) {
+		have := c.Jobs[name].Commands.List()
+		for _, l := range b.Jobs[name].Commands.List() {
+			if !slices.Contains(have, l) {
+				out = append(out, fmt.Sprintf("job %s, %s: %s", name, l[0], l[1]))
+			}
+		}
+	}
+	return out
+}
+
 func (m *Manager) Load(ctx context.Context, b *Bundle) error {
 	err := m.Eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
 		*c = b.Config

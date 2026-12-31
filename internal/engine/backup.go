@@ -58,7 +58,13 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 
 	e.expireSafety()
 	run := state.Run{Job: job, Started: e.Now()}
-	m, skipped, failed, err := e.backup(ctx, c, sec, job, o)
+	around := &commands{Engine: e, Commands: j.Commands, server: c.Server.Name, job: job}
+	var m manifest.Manifest
+	var skipped int
+	var failed map[string]string
+	if err = around.before(ctx); err == nil {
+		m, skipped, failed, err = e.backup(ctx, c, sec, job, o)
+	}
 	err = e.safe(err)
 	switch {
 	case err != nil:
@@ -76,6 +82,7 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 		}
 	}
 	recordErr := state.Record(e.Paths, run)
+	warnings := around.after(ctx, run.Result, run.ID)
 
 	// A cancelled run must still tell people that it failed.
 	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
@@ -89,6 +96,9 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 		e.notify(after, c, sec, job, run.Result, run.Error)
 	case j.NotifySuccess:
 		e.notify(after, c, sec, job, run.Result, fmt.Sprintf("backup %s, %s", m.ID, SizeText(m.Size)))
+	}
+	if len(warnings) > 0 {
+		e.notify(after, c, sec, job, "warning", strings.Join(warnings, "; "))
 	}
 	if recordErr != nil {
 		e.notify(after, c, sec, job, "warning", "could not write the history: "+recordErr.Error())

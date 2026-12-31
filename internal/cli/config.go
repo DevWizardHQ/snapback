@@ -12,6 +12,7 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manage"
+	"github.com/DevWizardHQ/snapback/internal/runner"
 	"github.com/DevWizardHQ/snapback/internal/storage"
 	"github.com/DevWizardHQ/snapback/internal/v1"
 )
@@ -208,7 +209,7 @@ func (a *app) configCmd() *cobra.Command {
 		}
 		return err
 	}}
-	var withSecrets, yes bool
+	var withSecrets, yes, allow bool
 	exportPassword := &secretFlags{name: "password", what: "password for the file"}
 	export := &cobra.Command{Use: "export <file>", Short: "Save the settings in a file", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		return a.configExport(c.Context(), args[0], withSecrets, exportPassword)
@@ -217,10 +218,11 @@ func (a *app) configCmd() *cobra.Command {
 	exportPassword.add(export)
 	importPassword := &secretFlags{name: "password", what: "password of the file"}
 	load := &cobra.Command{Use: "import <file>", Short: "Load settings from an exported file", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		return a.configImport(c.Context(), args[0], importPassword, yes)
+		return a.configImport(c.Context(), args[0], importPassword, yes, allow)
 	}}
 	importPassword.add(load)
 	load.Flags().BoolVar(&yes, "yes", false, "replace the present settings without asking")
+	load.Flags().BoolVar(&allow, "allow-commands", false, "accept the commands in the file, which will run on this server")
 	return group("config", "Show, export and import settings", show, export, load)
 }
 
@@ -248,7 +250,7 @@ func (a *app) configExport(ctx context.Context, file string, withSecrets bool, p
 	return nil
 }
 
-func (a *app) configImport(ctx context.Context, file string, password *secretFlags, yes bool) error {
+func (a *app) configImport(ctx context.Context, file string, password *secretFlags, yes, allow bool) error {
 	in, err := a.m.ReadExport(file, "")
 	if errors.Is(err, manage.ErrLocked) {
 		pw, perr := password.get(ctx, a)
@@ -266,6 +268,15 @@ func (a *app) configImport(ctx context.Context, file string, password *secretFla
 		}
 	} else if !errors.Is(err, config.ErrNoConfig) {
 		return err
+	}
+	if list := a.m.NewCommands(in); len(list) > 0 && !allow {
+		fmt.Fprintf(a.errOut, "The file brings commands that will run on this server:\n  %s\n", runner.CleanLines(strings.Join(list, "\n  ")))
+		if !a.tty {
+			return usage("read these commands, and add --allow-commands to accept them")
+		}
+		if err := a.confirm(ctx, false, "Accept them?"); err != nil {
+			return err
+		}
 	}
 	err = a.m.Load(ctx, in)
 	if manage.Saved(err) {

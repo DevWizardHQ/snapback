@@ -310,6 +310,27 @@ The first one is the main destination. When it fails, the backup fails. When onl
 a message, the exit code is `3`, and the next backup brings the missing copies there. Each destination can have its own
 counts, is pruned on its own, and a pinned backup is safe in all of them.
 
+### Commands around a backup
+
+A job can run your own shell commands, for example to stop a program first or to tell a monitoring service:
+
+```bash
+sudo snapback job edit shop --run-before "systemctl stop shop-worker" --run-always "systemctl start shop-worker"
+sudo snapback job edit shop --run-after-success "curl -fsS https://monitor.example.com/ping/shop"
+```
+
+| Command | Runs | When it fails |
+|---|---|---|
+| `--run-before` | before anything else | there is no backup, and the job counts as failed |
+| `--run-after-success` | after a complete backup | the backup stays good, and you get a message |
+| `--run-after-failure` | after a failed or partial one | you get a message |
+| `--run-always` | last, whatever happened before | you get a message |
+
+They run as the user of Snapback, which is root with `sudo`, and may take 10 minutes each (`--run-minutes`). They know
+`SNAPBACK_JOB`, `SNAPBACK_SERVER`, `SNAPBACK_RESULT` and `SNAPBACK_ID`. What they print goes to `snapback logs`. An empty
+text removes a command. Do not write passwords in them, because `config show` prints them, and do not start Snapback from
+them. `config import` shows the commands of a file and asks before it takes them.
+
 ## Security
 
 Every backup is encrypted on your server before it is uploaded. You choose how for each job:
@@ -418,6 +439,7 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `--new-password` | Make a new backup password (`edit` only). Older backups keep theirs. |
 | `--public-key age1...` | Use a key pair you already have. |
 | `--last`, `--daily`, `--weekly`, `--monthly`, `--yearly`, `--keep-all-days`, `--max-size-mb` | [Retention](#retention). |
+| `--run-before`, `--run-after-success`, `--run-after-failure`, `--run-always`, `--run-minutes` | [Commands](#commands-around-a-backup) around each backup. |
 | `--notify-success` | Send a message after good backups too. |
 
 </details>
@@ -464,7 +486,7 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 |---|---|
 | `snapback config show` | Print the settings, without secrets. |
 | `snapback config export <file>` | Save them in a file. `--with-secrets` adds passwords and keys, and encrypts the file with a password. |
-| `snapback config import <file>` | Load such a file. |
+| `snapback config import <file>` | Load such a file. `--allow-commands` accepts the [commands](#commands-around-a-backup) in it. |
 | `snapback import-v1` | Take over the settings of v1: `--activate`, `--config FILE`, `--backup-password-file`. See [Upgrading from v1](#upgrading-from-v1). |
 
 </details>

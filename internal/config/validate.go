@@ -170,6 +170,12 @@ func (c Config) validateJob(j Job) error {
 			return fmt.Errorf("destination %s: %w", name, err)
 		}
 	}
+	if m := j.Commands.Minutes; m < 0 || m > 24*60 {
+		return errors.New("commands: the time limit is 1 to 1440 minutes")
+	}
+	if c := j.Commands; strings.ContainsRune(c.Before+c.Success+c.Failure+c.Always, 0) {
+		return errors.New("commands: a command has a character that is not text")
+	}
 	if j.Schedule != "" {
 		if _, err := ParseSchedule(j.Schedule); err != nil {
 			return err

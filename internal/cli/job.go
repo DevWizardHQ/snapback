@@ -36,6 +36,7 @@ type jobFlags struct {
 	publicKey                string
 	retention                config.Retention
 	notifySuccess            bool
+	commands                 config.Commands
 	password, backupPassword *secretFlags
 }
 
@@ -72,6 +73,11 @@ func (f *jobFlags) add(c *cobra.Command) {
 	fl.Int64Var(&f.retention.MaxSizeMB, "max-size-mb", 0, "delete the oldest above this size; 0 is no limit")
 	fl.StringVar(&f.retentionFor, "retention-for", "", "the counts given are for the copies in this destination only")
 	fl.BoolVar(&f.sameRetention, "same-retention", false, "with --retention-for: use the counts of the main destination again")
+	fl.StringVar(&f.commands.Before, "run-before", "", "shell command to run before each backup; when it fails there is no backup")
+	fl.StringVar(&f.commands.Success, "run-after-success", "", "shell command to run after a complete backup")
+	fl.StringVar(&f.commands.Failure, "run-after-failure", "", "shell command to run after a failed or partial backup")
+	fl.StringVar(&f.commands.Always, "run-always", "", "shell command to run after every backup, last of all")
+	fl.IntVar(&f.commands.Minutes, "run-minutes", 0, fmt.Sprintf("time limit of each command; 0 means %d minutes", config.DefaultMinutes))
 	fl.BoolVar(&f.notifySuccess, "notify-success", false, "notify after good backups too")
 }
 
@@ -401,6 +407,12 @@ func (f *jobFlags) applyRest(a *app, c config.Config, j *config.Job) error {
 		}
 	}
 	set(f, "schedule", &j.Schedule, f.schedule)
+	run, given := &j.Commands, f.commands
+	set(f, "run-before", &run.Before, given.Before)
+	set(f, "run-after-success", &run.Success, given.Success)
+	set(f, "run-after-failure", &run.Failure, given.Failure)
+	set(f, "run-always", &run.Always, given.Always)
+	set(f, "run-minutes", &run.Minutes, given.Minutes)
 	set(f, "notify-success", &j.NotifySuccess, f.notifySuccess)
 	return f.applyRetention(j)
 }

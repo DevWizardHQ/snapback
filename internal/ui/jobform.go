@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -45,6 +46,7 @@ type jobValues struct {
 	Encrypt, Own, Again, Public string
 	Keep                        [5]string
 	KeepAllDays, MaxGB          string
+	Minutes                     string
 }
 
 type jobForm struct {
@@ -60,6 +62,7 @@ func readJob(u *env, name string, j config.Job) *jobForm {
 		WeekDay: "0", MonthDay: "1", Every: "6", Encrypt: j.Encryption.Mode, Paths: []string{""}, Excludes: []string{""}, Which: "some",
 		DBFiles: []string{""}, Host: "localhost"}
 	v.Server.set("mysql", "")
+	v.Minutes = strconv.Itoa(j.Commands.Limit())
 	switch p.Kind {
 	case "weekly":
 		v.WeekDay = strconv.Itoa(p.Day)
@@ -566,6 +569,22 @@ func (f *jobForm) keep() config.Retention {
 		KeepAllDays: toInt(f.v.KeepAllDays), MaxSizeMB: mb}
 }
 
+func (f *jobForm) commands() []page {
+	c := &f.v.Job.Commands
+	return []page{{title: "Commands", info: func() string {
+		return "Run by the shell of this server, as the user of Snapback. All may stay empty."
+	}, fields: func() []huh.Field {
+		return []huh.Field{
+			input("Before each backup", "when it fails, there is no backup", &c.Before, nil),
+			input("After a good backup", "", &c.Success, nil),
+			input("After a failed or partial one", "", &c.Failure, nil),
+			input("After every backup", "last of all, also when a command failed", &c.Always, nil),
+		}
+	}}, {title: "Commands", skip: func() bool { return !c.Any() }, fields: one(func() huh.Field {
+		return input("Minutes", "how long each command may take", &f.v.Minutes, number(false, 1440))
+	})}}
+}
+
 func (f *jobForm) notify(skip func() bool) []page {
 	return []page{{title: "Notifications", skip: skip, fields: one(func() huh.Field {
 		return pickBool("When do you want a message?", &f.v.Job.NotifySuccess, "Only when a backup fails", "After every backup")
@@ -576,6 +595,9 @@ func (f *jobForm) notify(skip func() bool) []page {
 func (f *jobForm) apply() config.Job {
 	j := f.v.Job.WithDestinations(f.destinations())
 	j.Schedule, j.Retention = f.cron(), f.keep()
+	if j.Commands.Minutes = toInt(f.v.Minutes); j.Commands.Minutes == config.DefaultMinutes {
+		j.Commands.Minutes = 0
+	}
 	return j
 }
 
@@ -663,7 +685,12 @@ func newJobParts(u *env, name string) screen {
 		for _, name := range j.Destinations[1:] {
 			out = append(out, row{id: "retention " + name, cells: []string{"Retention of " + name, retentionText(j.Rules(name))}})
 		}
-		return append(out, row{id: "notify", cells: []string{"Notifications", tell}})
+		var when []string
+		for _, l := range j.Commands.List() {
+			when = append(when, l[0])
+		}
+		return append(out, row{id: "commands", cells: []string{"Commands", cmp.Or(strings.Join(when, ", "), "none")}},
+			row{id: "notify", cells: []string{"Notifications", tell}})
 	}, actions: []action{
 		{"enter", "Change", true, func(id string) tea.Cmd { return push(newJobPart(u, name, id)) }},
 		{"n", "Add databases or files", false, func(string) tea.Cmd { return push(newJobPart(u, name, "")) }},
@@ -727,6 +754,8 @@ func newJobPart(u *env, name, part string) screen {
 	case part == "encryption":
 		pages = f.encryption()
 		change = func(ch *manage.JobChange) { f.given(ch) }
+	case part == "commands":
+		pages = f.commands()
 	case isCopy:
 		pages = f.retention()
 		change = func(ch *manage.JobChange) { ch.Job = old.WithRules(copied, f.keep()) }

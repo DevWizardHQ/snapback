@@ -30,6 +30,7 @@ type Engine struct {
 	OpenDB      func(dbdump.Conn) (dbdump.Driver, error)
 	OpenStorage func(config.Destination, config.S3Keys) (storage.Store, error)
 	Progress    func(Step)
+	Output      func(what, text string) // what the commands of a job print
 
 	prune func(ctx context.Context, c config.Config, sec config.Secrets, l Location) (warning string, err error)
 }

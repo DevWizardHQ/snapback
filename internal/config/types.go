@@ -2,8 +2,10 @@
 package config
 
 import (
+	"cmp"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -63,8 +65,35 @@ type Job struct {
 	// CopyRetention holds the rules of other destinations that differ from Retention.
 	CopyRetention map[string]Retention `toml:"copy_retention,omitempty"`
 	Since         time.Time            `toml:"since,omitempty"` // when it was last enabled or its schedule changed
+	Commands      Commands             `toml:"commands,omitempty"`
 	Sources       []Source             `toml:"sources"`
 }
+
+// Commands run around a backup, in the shell of the system.
+type Commands struct {
+	Before  string `toml:"before,omitempty"`
+	Success string `toml:"success,omitempty"`
+	Failure string `toml:"failure,omitempty"`
+	Always  string `toml:"always,omitempty"`
+	Minutes int    `toml:"minutes,omitempty"` // for each command; 0 is DefaultMinutes
+}
+
+const DefaultMinutes = 10
+
+func (c Commands) Limit() int { return cmp.Or(c.Minutes, DefaultMinutes) }
+
+// List has the commands that are set, each with a word about when it runs.
+func (c Commands) List() (out [][2]string) {
+	for _, l := range [][2]string{{"before", c.Before}, {"after success", c.Success}, {"after failure", c.Failure}, {"always", c.Always}} {
+		if strings.TrimSpace(l[1]) != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// Any tells whether there is a command at all.
+func (c Commands) Any() bool { return len(c.List()) > 0 }
 
 // Rules are the retention rules for one of the job's destinations.
 func (j Job) Rules(destination string) Retention {
