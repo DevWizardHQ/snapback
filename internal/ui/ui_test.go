@@ -277,3 +277,11 @@ func TestTableScrolls(t *testing.T) {
 		t.Error("an empty table selects something")
 	}
 }
+
+func TestDoctorScreen(t *testing.T) {
+	u := shopUI(t)
+	u.press("d").wait("Doctor", "✓ settings", "shop: destination main", "✓ disk")
+	u.press("enter").wait("KEPT")
+	u.w.Run.Lack("rclone")
+	u.press("d").wait("✗ rclone", "Fix:")
+}

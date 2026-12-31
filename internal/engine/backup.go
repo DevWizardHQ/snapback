@@ -25,6 +25,11 @@ import (
 
 const cleanupTime = 30 * time.Second
 
+// NotSelected is why a part is missing that the person left out of this run.
+const NotSelected = "not selected for this run"
+
+const checkTime = time.Minute
+
 var ErrPartial = errors.New("the backup is partial")
 
 type BackupOptions struct {
@@ -203,7 +208,7 @@ func (e *Engine) backup(ctx context.Context, c config.Config, sec config.Secrets
 	for _, s := range j.Sources {
 		switch {
 		case !wanted(s, o.Only):
-			b.miss(s.Name, "all", errors.New("not selected for this run"))
+			b.miss(s.Name, "all", errors.New(NotSelected))
 			skipped++
 		case s.IsFiles():
 			files = append(files, s)
@@ -474,7 +479,7 @@ func (e *Engine) TestJob(ctx context.Context, job string) []Check {
 	add("encryption", err)
 	store, err := e.openDestination(c, sec, j.Destinations[0])
 	if err == nil {
-		err = store.Check(ctx)
+		err = withTime(ctx, store.Check)
 	}
 	add("destination "+j.Destinations[0], err)
 	temp, err := os.MkdirTemp("", "snapback-test-")
@@ -494,9 +499,17 @@ func (e *Engine) TestJob(ctx context.Context, job string) []Check {
 			}
 			continue
 		}
-		add("database server "+s.Name, e.testSource(ctx, sourceConn(sec, job, s, temp), s))
+		add("database server "+s.Name, withTime(ctx, func(ctx context.Context) error {
+			return e.testSource(ctx, sourceConn(sec, job, s, temp), s)
+		}))
 	}
 	return out
+}
+
+func withTime(ctx context.Context, f func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, checkTime)
+	defer cancel()
+	return f(ctx)
 }
 
 func (e *Engine) testSource(ctx context.Context, conn dbdump.Conn, s config.Source) error {
