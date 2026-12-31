@@ -21,6 +21,7 @@ import (
 
 var (
 	ErrNeedKey = errors.New("this backup needs its password or private key")
+	ErrNoSpace = errors.New("not enough disk space")
 	ErrExists  = errors.New("the database already exists")
 )
 

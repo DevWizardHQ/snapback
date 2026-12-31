@@ -47,7 +47,7 @@ type runScreen struct {
 	title    string
 	question string
 	f        func(context.Context) (outcome, error)
-	after    func(error) tea.Cmd // may take over instead of the result
+	after    func(error) tea.Cmd // may ask for what is missing
 	begun    bool
 	stopping bool
 	done     bool
@@ -112,12 +112,10 @@ func (s *runScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 	case doneMsg:
 		s.done, s.took = true, time.Since(s.started)
 		s.u.changed()
-		if s.after != nil && !s.stopping {
-			if cmd := s.after(msg.Err); cmd != nil {
-				return s, cmd
-			}
-		}
 		s.finish(msg.Err)
+		if s.after != nil && !s.stopping {
+			return s, s.after(msg.Err)
+		}
 	case tea.KeyPressMsg:
 		if s.done {
 			return s, s.key(msg.String())

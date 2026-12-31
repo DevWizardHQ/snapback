@@ -175,21 +175,13 @@ func (f *jobForm) source() []page {
 			}
 			return input("Name", "for this part of the job", &v.Source, newName(has))
 		})},
-		{title: "Database", skip: noDB, fields: one(func() huh.Field {
-			return pick("What kind of database server?", "", &v.DB.Type, huh.NewOption("MySQL", "mysql"), huh.NewOption("MariaDB", "mariadb"),
-				huh.NewOption("PostgreSQL", "postgresql"))
-		})},
+		{title: "Database", skip: noDB, fields: one(func() huh.Field { return serverKind(&v.DB.Type) })},
 		{title: "Database", skip: noDB, busy: "Connecting…", check: f.connect, fields: func() []huh.Field {
 			about := "empty when the account has none"
 			if !f.isNew {
 				about = "leave empty to keep the saved one"
 			}
-			return []huh.Field{
-				input("Host", "or the full path of a socket", &v.Host, required("the host")),
-				input("Port", "empty means the usual one", &v.Port, number(true, 65535)),
-				input("User", "", &v.DB.User, required("the user")),
-				secret("Password", about, &v.Password, nil),
-			}
+			return connection(&v.Host, &v.Port, &v.DB.User, &v.Password, about)
 		}},
 		{title: "Database", skip: noDB, fields: one(func() huh.Field {
 			return pick("Which databases?", plural(len(v.Found), "database")+" found", &v.Which, huh.NewOption("Only the ones I choose", "some"),
@@ -205,14 +197,7 @@ func (f *jobForm) source() []page {
 					options = append(options, huh.NewOption(clean(name)+" (not on the server now)", name))
 				}
 			}
-			return huh.NewMultiSelect[string]().Title("Databases").Options(options...).Value(&v.DB.Databases).
-				Height(len(options) + 1). // huh forgets the title when it sizes the list itself
-				Validate(func(s []string) error {
-					if len(s) == 0 {
-						return errors.New("choose at least one with the space key")
-					}
-					return nil
-				})
+			return chooseMany("Databases", &v.DB.Databases, options)
 		})},
 		{title: "Files", skip: noFiles, fields: func() []huh.Field {
 			return entries(&v.Paths, "Folder or file", "its full path", func(s string) error {
@@ -244,6 +229,28 @@ func (f *jobForm) source() []page {
 			return pickBool("What about links?", &v.Follow, "Save the link itself", "Save what it points to")
 		})},
 	}
+}
+
+func serverKind(value *string) huh.Field {
+	return pick("What kind of database server?", "", value, huh.NewOption("MySQL", "mysql"), huh.NewOption("MariaDB", "mariadb"),
+		huh.NewOption("PostgreSQL", "postgresql"))
+}
+
+func connection(host, port, user, password *string, about string) []huh.Field {
+	return []huh.Field{
+		input("Host", "or the full path of a socket", host, required("the host")),
+		input("Port", "empty means the usual one", port, number(true, 65535)),
+		input("User", "", user, required("the user")),
+		secret("Password", about, password, nil),
+	}
+}
+
+// hostOrSocket reads the host field, which also takes the path of a socket.
+func hostOrSocket(s string) (host, socket string) {
+	if s = strings.TrimSpace(s); strings.HasPrefix(s, "/") {
+		return "", s
+	}
+	return s, ""
 }
 
 func pickBool(title string, value *bool, no, yes string) huh.Field {
@@ -320,10 +327,8 @@ func (f *jobForm) dbSource() config.Source {
 	if s.Name == "" {
 		s.Name = "db"
 	}
-	s.User, s.Host, s.Socket = strings.TrimSpace(s.User), strings.TrimSpace(f.v.Host), ""
-	if strings.HasPrefix(s.Host, "/") {
-		s.Host, s.Socket = "", s.Host
-	}
+	s.User = strings.TrimSpace(s.User)
+	s.Host, s.Socket = hostOrSocket(f.v.Host)
 	s.Databases = slices.Clone(s.Databases)
 	if s.All {
 		s.Databases = nil

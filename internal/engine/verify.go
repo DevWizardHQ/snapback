@@ -98,7 +98,7 @@ func needSpace(dir string, need int64, what string) error {
 		return err
 	}
 	if need > free {
-		return fmt.Errorf("not enough disk space in %s: %s needs %s, only %s are free", dir, what, SizeText(need), SizeText(free))
+		return fmt.Errorf("%w in %s: %s needs %s, only %s are free", ErrNoSpace, dir, what, SizeText(need), SizeText(free))
 	}
 	return nil
 }

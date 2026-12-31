@@ -363,14 +363,38 @@ func newName(taken func(string) bool) func(string) error {
 
 // typeName goes on only after the person typed the name of what will change.
 func typeName(u *env, title, text, name string, then func() tea.Cmd) screen {
-	var typed string
-	f := newForm(u, title, new(string), []page{{info: func() string { return warn(text) }, fields: one(func() huh.Field {
-		return input("Type "+name+" to go on", "", &typed, func(s string) error {
-			if s != name {
-				return errors.New("Type " + name + " to go on, or press esc")
+	return typeNames(u, title, text, []string{name}, then)
+}
+
+func typeNames(u *env, title, text string, names []string, then func() tea.Cmd) screen {
+	typed := make([]string, len(names))
+	return newForm(u, title, new(string), []page{{info: func() string { return warn(text) }, fields: func() []huh.Field {
+		var out []huh.Field
+		for i, name := range names {
+			out = append(out, typeField(name, &typed[i]))
+		}
+		return out
+	}}}, then)
+}
+
+func typeField(name string, typed *string) huh.Field {
+	name = clean(name)
+	return input("Type "+name+" to go on", "", typed, func(s string) error {
+		if s != name {
+			return errors.New("Type " + name + " to go on, or press esc")
+		}
+		return nil
+	})
+}
+
+// chooseMany is a list with check boxes.
+func chooseMany(title string, picked *[]string, options []huh.Option[string]) *huh.MultiSelect[string] {
+	return huh.NewMultiSelect[string]().Title(title).Options(options...).Value(picked).
+		Height(len(options) + 1). // huh forgets the title when it sizes the list itself
+		Validate(func(s []string) error {
+			if len(s) == 0 {
+				return errors.New("choose at least one with the space key")
 			}
 			return nil
 		})
-	})}}, then)
-	return f
 }

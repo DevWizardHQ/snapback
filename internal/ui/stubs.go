@@ -3,8 +3,6 @@ package ui
 import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/DevWizardHQ/snapback/internal/engine"
 )
 
 type stub struct{ name string }
@@ -16,9 +14,8 @@ func (s stub) Title() string                    { return s.name }
 func (s stub) Keys() []key.Binding              { return nil }
 func (s stub) Leave() string                    { return "" }
 
-func firstScreen(u *env) screen                       { return newDashboard(u) }
-func newExport(*env) screen                           { return stub{"export"} }
-func newImport(*env) screen                           { return stub{"import"} }
-func newLogs(*env) screen                             { return stub{"logs"} }
-func newServer(*env) screen                           { return stub{"server"} }
-func newRestore(*env, engine.Location, string) screen { return stub{"restore"} }
+func firstScreen(u *env) screen { return newDashboard(u) }
+func newExport(*env) screen     { return stub{"export"} }
+func newImport(*env) screen     { return stub{"import"} }
+func newLogs(*env) screen       { return stub{"logs"} }
+func newServer(*env) screen     { return stub{"server"} }
