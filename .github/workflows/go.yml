@@ -91,7 +91,7 @@ jobs:
         with:
           cache: install
       - name: Lint the scripts
-        run: shellcheck install.sh test/install/run.sh test/install/lifecycle.sh
+        run: shellcheck install.sh test/install/run.sh test/install/lifecycle.sh test/e2e/redis-systemd.sh
       - name: Install script
         run: go test -tags integration ./test/install
       - name: Install, update, go back and uninstall on real systems
@@ -171,3 +171,39 @@ jobs:
         run: |
           docker logs db | tail -50
           docker logs s3 | tail -50
+
+  more-databases:
+    name: integration (docker, mongodb, redis, sqlite)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-go
+        with:
+          cache: integration
+      - name: Start MongoDB
+        run: docker run -d --name db -p 27017:27017 -e MONGO_INITDB_ROOT_USERNAME=root -e MONGO_INITDB_ROOT_PASSWORD=rootpw mongo:8
+      - name: Install tools
+        run: |
+          curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | sudo gpg --dearmor -o /usr/share/keyrings/mongodb.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/mongodb.gpg] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse" | sudo tee /etc/apt/sources.list.d/mongodb.list
+          sudo apt-get update
+          sudo apt-get install -y mongodb-database-tools mongodb-mongosh redis-server sqlite3
+          curl -fsSL "https://downloads.rclone.org/$TOOLS_RCLONE/rclone-$TOOLS_RCLONE-linux-amd64.deb" -o ~/rclone.deb
+          sudo dpkg -i ~/rclone.deb
+      - name: Test
+        run: |
+          export SNAPBACK_TEST_MONGODB=mongodb://root:rootpw@127.0.0.1:27017
+          export SNAPBACK_TEST_REDIS_SERVER=/usr/bin/redis-server
+          export SNAPBACK_TEST_DOCKER=1
+          go test -tags integration ./internal/dbdump -run 'Mongo|Redis|Containers|SQLite'
+          go test -tags integration ./test/e2e -run 'SQLite|MongoDB'
+      - name: Redis as a service
+        run: |
+          go build -o /tmp/snapback ./cmd/snapback
+          test/e2e/redis-systemd.sh /tmp/snapback
+      - name: Server log
+        if: failure()
+        run: |
+          docker logs db | tail -30
+          docker ps -a

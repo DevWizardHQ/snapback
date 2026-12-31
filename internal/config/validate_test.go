@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,8 +48,14 @@ func TestValidate(t *testing.T) {
 		{"no sources", "source", edit(func(j *Job) { j.Sources = nil })},
 		{"unknown destination", "destination", edit(func(j *Job) { j.Destinations = []string{"nope"} })},
 		{"no destination", "destination", edit(func(j *Job) { j.Destinations = nil })},
-		{"two destinations", "one destination", edit(func(j *Job) { j.Destinations = []string{"main", "main"} })},
+		{"same destination twice", "twice", edit(func(j *Job) { j.Destinations = []string{"main", "main"} })},
+		{"rules of no destination", "copy_retention", edit(func(j *Job) { j.CopyRetention = map[string]Retention{"main": {Last: 1}} })},
 		{"no databases", "databases", edit(func(j *Job) { j.Sources[0].Databases = nil })},
+		{"container name", "container", edit(func(j *Job) { j.Sources[0].Container = "-v" })},
+		{"part of redis", "as a whole", edit(func(j *Job) { j.Sources = []Source{{Name: "r", Type: "redis", Databases: []string{"0"}}} })},
+		{"sqlite without path", "full path", edit(func(j *Job) { j.Sources = []Source{{Name: "s", Type: "sqlite", Databases: []string{"x.db"}}} })},
+		{"all of sqlite", "full paths", edit(func(j *Job) { j.Sources = []Source{{Name: "s", Type: "sqlite", All: true}} })},
+		{"mongodb without databases", "databases", edit(func(j *Job) { j.Sources = []Source{{Name: "m", Type: "mongodb"}} })},
 		{"unknown source type", "type", edit(func(j *Job) { j.Sources[0].Type = "oracle" })},
 		{"duplicate source", "twice", edit(func(j *Job) { j.Sources = append(j.Sources, j.Sources[0]) })},
 		{"files without paths", "paths", edit(func(j *Job) { j.Sources = []Source{{Name: "f", Type: "files"}} })},
@@ -58,6 +65,15 @@ func TestValidate(t *testing.T) {
 		{"empty retention", "retention", edit(func(j *Job) { j.Retention = Retention{} })},
 		{"negative retention", "retention", edit(func(j *Job) { j.Retention.Daily = -1 })},
 		{"bad schedule", "schedule", edit(func(j *Job) { j.Schedule = "99 * * * *" })},
+		{"same place", "the same place", func(c *Config) {
+			d := c.Destinations["main"]
+			d.Provider, d.Path = "", ""
+			c.Destinations["main"], c.Destinations["twin"] = d, d
+			j := c.Jobs["shop"]
+			j.Destinations = []string{"main", "twin"}
+			c.Jobs["shop"] = j
+		}},
+		{"test server of another type", "job of its own", edit(func(j *Job) { j.Test.Server = &Source{Type: "mongodb", Host: "x"} })},
 		{"channel type", "notification", func(c *Config) { c.Notify = []Channel{{Name: "x", Type: "fax"}} }},
 	}
 	for _, tt := range tests {
@@ -69,6 +85,21 @@ func TestValidate(t *testing.T) {
 				t.Errorf("got %v, want text %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestValidateNewKinds(t *testing.T) {
+	for _, s := range []Source{{Type: "redis", All: true}, {Type: "redis", All: true, Container: "cache-1"}, {Type: "sqlite", Databases: []string{"/srv/a b.db"}},
+		{Type: "mongodb", All: true, Host: "mongodb+srv://x"}} {
+		c := validConfig()
+		s.Name = "x"
+		for name, j := range c.Jobs {
+			j.Sources = []Source{s}
+			c.Jobs[name] = j
+		}
+		if err := c.Validate(); err != nil {
+			t.Errorf("%+v: %v", s, err)
+		}
 	}
 }
 
@@ -98,5 +129,20 @@ func TestRefusesDatabaseTwice(t *testing.T) {
 	s := Source{Name: "db", Type: "mysql", Databases: []string{"a", "b", "a"}}
 	if err := s.validate(); err == nil {
 		t.Error("accepted the same database twice")
+	}
+}
+
+func TestDestinationsKeepTheirRules(t *testing.T) {
+	j := Job{Destinations: []string{"main", "off"}, Retention: Retention{Last: 1}, CopyRetention: map[string]Retention{"off": {Last: 9}}}
+	for _, names := range [][]string{{"off", "main"}, {"off"}, {"off", "main", "new"}, {"main", "off"}} {
+		got := j.WithDestinations(names)
+		for name, want := range map[string]int{"main": 1, "off": 9} {
+			if slices.Contains(names, name) && got.Rules(name).Last != want {
+				t.Errorf("%v: %s keeps %+v", names, name, got.Rules(name))
+			}
+		}
+	}
+	if j.WithDestinations([]string{"new"}).Rules("new").Last != 1 || j.CopyRetention["off"].Last != 9 {
+		t.Error("the rules of the main destination do not go to its replacement")
 	}
 }

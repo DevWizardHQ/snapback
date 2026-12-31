@@ -64,7 +64,11 @@ func (m *Manager) Rollback(ctx context.Context) (settingsReplaced bool, err erro
 	if err != nil || !settingsReplaced {
 		return settingsReplaced, err
 	}
-	if err := m.ApplySchedule(ctx); err != nil {
+	err = m.ApplySchedule(ctx)
+	if errors.Is(err, config.ErrNoConfig) {
+		err = schedule.Install(ctx, m.Eng.Paths, nil, m.Binary, m.Eng.Runner)
+	}
+	if err != nil {
 		return true, fmt.Errorf("the earlier version and its settings are back, but the schedule still has the newer jobs; run: snapback schedule apply: %w", err)
 	}
 	return true, nil

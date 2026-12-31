@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +16,7 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/manifest"
-	"github.com/DevWizardHQ/snapback/internal/schedule"
+	"github.com/DevWizardHQ/snapback/internal/state"
 )
 
 var refresh = 30 * time.Second
@@ -113,11 +114,6 @@ func unproven(s manage.Status) string {
 	return "password not confirmed"
 }
 
-// silent tells whether the schedule itself does not run, rather than the runs fail.
-func silent(s manage.Status, now time.Time) bool {
-	return s.Overdue && (s.Last == nil || s.Last.Result == manifest.Complete || schedule.Overdue(s.Job.Schedule, s.Last.Started, now))
-}
-
 func (d *dashboard) last(s manage.Status) string {
 	now := d.u.now()
 	switch {
@@ -125,12 +121,14 @@ func (d *dashboard) last(s manage.Status) string {
 		return off(unproven(s))
 	case !s.Job.Enabled:
 		return off("disabled")
-	case silent(s, now) && s.Good == nil:
+	case s.Silent(now) && s.Good == nil:
 		return warn("overdue, no backup yet")
-	case silent(s, now):
+	case s.Silent(now):
 		return warn("overdue, last " + when(s.Good.Started, now))
 	case s.Last == nil:
 		return faint.Render("never")
+	case len(s.Last.FailedCopies) > 0:
+		return warn("copy failed " + when(s.Last.Started, now))
 	case s.Last.Result == manifest.Complete:
 		return good(pad(when(s.Last.Started, now), 16)+"  ") + engine.SizeText(s.Last.Size)
 	case s.Last.Result == manifest.Partial:
@@ -237,6 +235,8 @@ func (d *dashboard) key(k string) tea.Cmd {
 		return push(newServer(d.u))
 	case "u":
 		return push(newUpdate(d.u))
+	case "d":
+		return push(newDoctor(d.u))
 	}
 	s := d.selected()
 	if s == nil {
@@ -250,7 +250,7 @@ func (d *dashboard) key(k string) tea.Cmd {
 	case "r":
 		return push(newRestore(d.u, engine.Location{Job: s.Name}, ""))
 	case "p":
-		return push(newPrune(d.u, s.Name))
+		return push(newPrune(d.u, engine.Location{Job: s.Name}))
 	case "e":
 		return edit(d.u, *s)
 	}
@@ -284,7 +284,7 @@ func edit(u *env, s manage.Status) tea.Cmd {
 }
 
 func (d *dashboard) Keys() []key.Binding {
-	common := []key.Binding{bind("n", "New job"), bind("s", "Settings"), bind("l", "Logs"), bind("u", "Update"), bind("q", "Quit")}
+	common := []key.Binding{bind("n", "New job"), bind("s", "Settings"), bind("l", "Logs"), bind("d", "Doctor"), bind("u", "Update"), bind("q", "Quit")}
 	if d.moved {
 		common = append([]key.Binding{bind("i", "Server")}, common...)
 	}
@@ -312,7 +312,7 @@ func (d *dashboard) problem() string {
 	case !s.Job.Enabled && !s.Job.Encryption.Saved:
 		out = append(out, "the job waits until you confirm that its password or key is saved: press e")
 	case !s.Job.Enabled:
-	case silent(*s, d.u.now()):
+	case s.Silent(d.u.now()):
 		out = append(out, "the schedule did not run; check that cron is running on this server")
 	case s.Last == nil:
 	case s.Last.Result == manifest.Partial:
@@ -321,6 +321,14 @@ func (d *dashboard) problem() string {
 		}
 	case s.Last.Result != manifest.Complete:
 		out = append(out, s.Last.Error)
+	}
+	if s.Last != nil {
+		for _, name := range slices.Sorted(maps.Keys(s.Last.FailedCopies)) {
+			out = append(out, "copy to "+name+": "+s.Last.FailedCopies[name])
+		}
+	}
+	if s.Test != nil && s.Test.Result != state.TestGood {
+		out = append(out, "restore test of "+when(s.Test.Started, d.u.now())+" "+s.Test.Result+": "+s.Test.Error)
 	}
 	if k := d.u.kept[s.Name]; k.err != nil {
 		out = append(out, "storage: "+d.u.text(k.err))
@@ -359,7 +367,8 @@ func (d *dashboard) view(width, height int) string {
 		if s.Job.Enabled {
 			seen++
 		}
-		if s.Overdue || s.Job.Enabled && s.Last != nil && s.Last.Result != manifest.Complete {
+		if s.Overdue || s.Job.Enabled && s.Last != nil && (s.Last.Result != manifest.Complete || len(s.Last.FailedCopies) > 0) ||
+			s.Job.Enabled && s.Test != nil && s.Test.Result == state.TestFailed {
 			failed++
 		}
 	}

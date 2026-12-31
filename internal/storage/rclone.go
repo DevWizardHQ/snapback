@@ -243,15 +243,21 @@ const OldestRclone = "1.57.0"
 
 var rcloneVersion = regexp.MustCompile(`^rclone v(\d+\.\d+\.\d+)`)
 
+var versionTime = 10 * time.Second
+
 // CheckTool tells what is wrong with the installed rclone.
 func CheckTool(ctx context.Context, r runner.Runner) error {
 	if r.Look("rclone") != nil {
 		return errors.New("rclone is not installed")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	limited, cancel := context.WithTimeout(ctx, versionTime)
 	defer cancel()
 	var out bytes.Buffer
-	if err := r.Run(ctx, runner.Cmd{Name: "rclone", Args: []string{"version"}, Stdout: &out}); err != nil {
+	if err := r.Run(limited, runner.Cmd{Name: "rclone", Args: []string{"version"}, Stdout: &out}); err != nil {
+		// No answer in time means a busy server, not a missing rclone.
+		if limited.Err() != nil && ctx.Err() == nil {
+			return nil
+		}
 		return err
 	}
 	if v := rcloneVersion.FindStringSubmatch(out.String()); v != nil && semver.Compare("v"+v[1], "v"+OldestRclone) < 0 {

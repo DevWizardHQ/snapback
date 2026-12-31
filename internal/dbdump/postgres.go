@@ -26,10 +26,13 @@ var (
 
 type postgres struct {
 	conn Conn
-	run  runner.Runner
+	run  *tools
 }
 
 func (p *postgres) Tools() error {
+	if err := p.run.ready(); err != nil {
+		return err
+	}
 	for _, n := range []string{"pg_dump", "psql"} {
 		if p.run.Look(n) != nil {
 			return fmt.Errorf("%s is not installed; install the postgresql-client package", n)
@@ -310,6 +313,30 @@ func (p *postgres) Drop(ctx context.Context, db string) error {
 	return err
 }
 
+// dropSubscriptions lets a copy of a replicating database be dropped. The slot belongs to the original, so it stays.
+func (p *postgres) dropSubscriptions(ctx context.Context, db string) error {
+	version, err := p.version(ctx)
+	if err != nil || version < 10 {
+		return err
+	}
+	if ok, err := p.Exists(ctx, db); err != nil || !ok {
+		return err
+	}
+	names, err := p.query(ctx, db, "SELECT s.subname FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid WHERE d.datname = current_database();")
+	for _, n := range names {
+		sub := "SUBSCRIPTION " + pgIdent(n)
+		_, derr := p.query(ctx, db, "ALTER "+sub+" DISABLE;\nALTER "+sub+" SET (slot_name = NONE);\nDROP "+sub+";")
+		err = errors.Join(err, derr)
+	}
+	return err
+}
+
 func (p *postgres) Load(ctx context.Context, db string, r io.Reader) error {
 	return p.psql(ctx, db, r, io.Discard)
+}
+
+func (p *postgres) Tables(ctx context.Context, db string) ([]string, error) {
+	return p.query(ctx, db, `SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p') AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
+		AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e') ORDER BY 1;`)
 }

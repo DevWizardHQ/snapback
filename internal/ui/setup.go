@@ -496,9 +496,15 @@ func newImport(u *env) screen {
 			if in.Secrets == nil {
 				out += "\n\n" + warn("The file holds no passwords or keys. Jobs work only after they are entered again.")
 			}
+			if list := u.m.NewCommands(in); len(list) > 0 {
+				out += "\n\n" + warn("This file brings commands that will run on this server:") + "\n" + cleanLines(strings.Join(list, "\n"))
+			}
 			return out
 		}, fields: one(func() huh.Field { return huh.NewNote().Title("Load these settings?").Next(true).NextLabel("Load") }), warn: func() string {
-			if fresh {
+			switch {
+			case fresh && len(u.m.NewCommands(in)) > 0:
+				return "The commands of this file will run on this server. Go on?"
+			case fresh:
 				return ""
 			}
 			return "All settings of this server are replaced, with its jobs and destinations. Go on?"

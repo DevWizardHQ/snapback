@@ -58,7 +58,12 @@ func (e *Engine) saveSafety(meta archive.DBMeta, source, dumpFile string) (strin
 	if _, err := rand.Read(id); err != nil {
 		return "", err
 	}
-	name := "safety_" + url.PathEscape(meta.Name) + "_" + e.Now().UTC().Format(timeFormat) + "_" + hex.EncodeToString(id) + manifest.ArchiveExt
+	// A SQLite database is named by its path, which may be longer than a file name can be.
+	label := url.PathEscape(meta.Name)
+	if len(label) > 100 {
+		label = url.PathEscape(filepath.Base(meta.Name))
+	}
+	name := "safety_" + label[max(0, len(label)-100):] + "_" + e.Now().UTC().Format(timeFormat) + "_" + hex.EncodeToString(id) + manifest.ArchiveExt
 	path := filepath.Join(e.Paths.Safety(), name)
 	meta.Source = source
 	w, err := archive.Create(path, lock, archive.Meta{Databases: []archive.DBMeta{meta}})

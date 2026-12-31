@@ -9,6 +9,7 @@ import (
 
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manage"
+	"github.com/DevWizardHQ/snapback/internal/runner"
 )
 
 func (a *app) testCmd() *cobra.Command {
@@ -30,6 +31,38 @@ func (a *app) testCmd() *cobra.Command {
 		if !good {
 			return errors.New("some checks failed")
 		}
+		return nil
+	}}
+}
+
+func (a *app) doctorCmd() *cobra.Command {
+	return &cobra.Command{Use: "doctor", Short: "Find what is wrong with this server's backups, and how to fix it", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		var count [manage.Bad + 1]int
+		a.m.Doctor(c.Context(), func(f manage.Finding) {
+			count[f.Level]++
+			line := [...]string{"✓", "!", "✗"}[f.Level] + " " + f.Name
+			if f.Detail != "" {
+				line += ": " + f.Detail
+			}
+			fmt.Fprintln(a.out, runner.Clean(line))
+			if f.Fix != "" {
+				fmt.Fprintln(a.out, "    Fix:", runner.Clean(f.Fix))
+			}
+			if f.Level == manage.Bad {
+				a.m.Log.Write("doctor: " + line)
+			}
+		})
+		if err := c.Context().Err(); err != nil {
+			return err
+		}
+		if n := count[manage.Bad]; n > 0 {
+			return fmt.Errorf("doctor found problems: %d", n)
+		}
+		if n := count[manage.Warning]; n > 0 {
+			fmt.Fprintln(a.out, "No errors. Worth a look:", n)
+			return nil
+		}
+		fmt.Fprintln(a.out, "Everything is in order")
 		return nil
 	}}
 }
@@ -93,7 +126,7 @@ func (a *app) v1Commands() []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.prune(c.Context(), job, false, true)
+			return a.pruneAll(c.Context(), job, "", false, true)
 		}),
 		old("configure", "snapback job add, snapback job edit", func(*cobra.Command, []string) error {
 			return usage("see: snapback job add --help")

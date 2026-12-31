@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,6 +67,13 @@ func TestCronDFile(t *testing.T) {
 	}
 	b, _ := os.ReadFile(cronFile)
 	text := string(b)
+	for spec, want := range map[string]bool{"0 2 * * *": true, "0 3 * * *": false} {
+		now := maps.Clone(jobs)
+		now["shop"] = config.Job{Enabled: true, Schedule: spec}
+		if same, err := Matches(context.Background(), paths.Paths{Root: true}, now, "/usr/local/bin/snapback", nil); err != nil || same != want {
+			t.Errorf("%s: %v %v", spec, same, err)
+		}
+	}
 	for _, want := range []string{"0 2 * * * root /usr/local/bin/snapback backup shop --scheduled\n", "*/30 * * * * root", "PATH=", "HOME=/root\n"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in\n%s", want, text)

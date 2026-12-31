@@ -42,8 +42,14 @@ type DBMeta struct {
 	Owner     string   `json:"owner,omitempty"`
 	Grants    []string `json:"grants,omitempty"`
 	Roles     []string `json:"roles,omitempty"`
+	// Mode, UID and GID belong to a SQLite file.
+	Mode uint32 `json:"mode,omitempty"`
+	UID  int    `json:"uid,omitempty"`
+	GID  int    `json:"gid,omitempty"`
 	// Settings holds [role or "", name, value] of ALTER DATABASE … SET, which a dump leaves out.
 	Settings [][3]string `json:"settings,omitempty"`
+	// Tables were there before and after the dump, so a restore test expects them.
+	Tables []string `json:"tables,omitempty"`
 }
 
 // FileResult has Err set when something could not be read; the rest is still in the archive.

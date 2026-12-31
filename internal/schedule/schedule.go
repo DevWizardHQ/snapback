@@ -38,13 +38,33 @@ func Overdue(spec string, lastSuccess, now time.Time) bool {
 }
 
 func Install(ctx context.Context, p paths.Paths, jobs map[string]config.Job, binary string, r runner.Runner) error {
-	if p.Root {
-		// Alpine and macOS have no cron.d, only crontabs.
-		if st, err := os.Stat(filepath.Dir(cronFile)); err == nil && st.IsDir() {
-			return installFile(jobs, binary)
-		}
+	if usesFile(p) {
+		return installFile(jobs, binary)
 	}
 	return installCrontab(ctx, jobs, binary, r)
+}
+
+// Alpine and macOS have no cron.d, only crontabs.
+func usesFile(p paths.Paths) bool {
+	st, err := os.Stat(filepath.Dir(cronFile))
+	return p.Root && err == nil && st.IsDir()
+}
+
+// Matches tells whether Install would change nothing.
+func Matches(ctx context.Context, p paths.Paths, jobs map[string]config.Job, binary string, r runner.Runner) (bool, error) {
+	if usesFile(p) {
+		now, err := os.ReadFile(cronFile)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+		return string(now) == fileText(jobs, binary), nil
+	}
+	now, err := ReadCrontab(ctx, r)
+	if err != nil {
+		return false, err
+	}
+	next, err := replaceBlock(now, entries(jobs, "", binary))
+	return next == now, err
 }
 
 func entries(jobs map[string]config.Job, user, binary string) string {
@@ -56,20 +76,31 @@ func entries(jobs map[string]config.Job, user, binary string) string {
 		if j := jobs[name]; j.Enabled && j.Schedule != "" {
 			fmt.Fprintf(&b, "%s %s%s backup %s --scheduled\n", j.Schedule, user, binary, name)
 		}
+		// Without the private key a backup can only be tested while it is made.
+		if j := jobs[name]; j.Enabled && j.Test.Schedule != "" && j.Encryption.Mode != "key" {
+			fmt.Fprintf(&b, "%s %s%s restore-test %s --scheduled\n", j.Test.Schedule, user, binary, name)
+		}
 	}
 	return b.String()
 }
 
-func installFile(jobs map[string]config.Job, binary string) error {
+func fileText(jobs map[string]config.Job, binary string) string {
 	list := entries(jobs, "root ", binary)
 	if list == "" {
+		return ""
+	}
+	return managed + "SHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nHOME=/root\n" + list
+}
+
+func installFile(jobs map[string]config.Job, binary string) error {
+	text := fileText(jobs, binary)
+	if text == "" {
 		if err := os.Remove(cronFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		return nil
 	}
-	head := managed + "SHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nHOME=/root\n"
-	if err := config.WriteFile(cronFile, []byte(head+list)); err != nil {
+	if err := config.WriteFile(cronFile, []byte(text)); err != nil {
 		return err
 	}
 	return os.Chmod(cronFile, 0o644)

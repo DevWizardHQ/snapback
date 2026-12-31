@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,17 +32,22 @@ type jobValues struct {
 	Job                config.Job
 
 	DB                          config.Source
+	Server                      dbKind
+	DBFiles                     []string // SQLite; the last one is empty
 	Host, Port, Password        string
 	Which                       string // some or all
 	Found                       []string
 	Paths, Excludes             []string // the last one is empty, for another entry
 	Follow                      bool
 	Destination                 string
+	Copies                      []string
 	Kind, Time, Custom          string
 	WeekDay, MonthDay, Every    string
 	Encrypt, Own, Again, Public string
 	Keep                        [5]string
 	KeepAllDays, MaxGB          string
+	Minutes                     string
+	Apart                       bool // tests run on a server of their own
 }
 
 type jobForm struct {
@@ -55,7 +61,9 @@ func readJob(u *env, name string, j config.Job) *jobForm {
 	p := readPlan(j.Schedule)
 	v := &jobValues{Name: name, Job: j, What: "database", Kind: p.Kind, Time: fmt.Sprintf("%02d:%02d", p.Hour, p.Minute), Custom: p.Custom,
 		WeekDay: "0", MonthDay: "1", Every: "6", Encrypt: j.Encryption.Mode, Paths: []string{""}, Excludes: []string{""}, Which: "some",
-		DB: config.Source{Type: "mysql"}, Host: "localhost"}
+		DBFiles: []string{""}, Host: "localhost"}
+	v.Server.set("mysql", "")
+	v.Minutes = strconv.Itoa(j.Commands.Limit())
 	switch p.Kind {
 	case "weekly":
 		v.WeekDay = strconv.Itoa(p.Day)
@@ -68,7 +76,7 @@ func readJob(u *env, name string, j config.Job) *jobForm {
 		v.Time = "02:00"
 	}
 	if len(j.Destinations) > 0 {
-		v.Destination = j.Destinations[0]
+		v.Destination, v.Copies = j.Destinations[0], slices.Clone(j.Destinations[1:])
 	}
 	r := j.Retention
 	for i, n := range []int{r.Last, r.Daily, r.Weekly, r.Monthly, r.Yearly} {
@@ -94,8 +102,15 @@ func (f *jobForm) readSource(s config.Source) {
 		}
 		return
 	}
-	v.What, v.DB, v.Host = "database", s, s.Host
+	v.What, v.DB = "database", s
+	v.Server.set(s.Type, s.Container)
 	v.DB.Databases = slices.Clone(s.Databases)
+	if s.Type == "sqlite" {
+		v.DBFiles = append(slices.Clone(s.Databases), "")
+	}
+	if s.Host != "" {
+		v.Host = s.Host
+	}
 	if s.Socket != "" {
 		v.Host = s.Socket
 	}
@@ -154,6 +169,8 @@ func not(b func() bool) func() bool { return func() bool { return !b() } }
 func (f *jobForm) source() []page {
 	v := f.v
 	noDB, noFiles := not(f.database), not(f.files)
+	noServer := func() bool { return !f.database() || v.Server.is("sqlite") }
+	noChoice := func() bool { return noServer() || v.Server.is("redis") }
 	return []page{
 		{skip: func() bool { return !f.isNew }, fields: one(func() huh.Field {
 			options := []huh.Option[string]{huh.NewOption("Databases", "database"), huh.NewOption("Files and folders", "files")}
@@ -175,20 +192,29 @@ func (f *jobForm) source() []page {
 			}
 			return input("Name", "for this part of the job", &v.Source, newName(has))
 		})},
-		{title: "Database", skip: noDB, fields: one(func() huh.Field { return serverKind(&v.DB.Type) })},
-		clientPage(f.u, &v.DB.Type, noDB),
-		{title: "Database", skip: noDB, busy: "Connecting…", check: f.connect, fields: func() []huh.Field {
+		v.Server.page(f.u, noDB),
+		v.Server.containerPage(noDB, func(c dbdump.Container) { v.DB.User, v.Password = c.User, c.Password }),
+		clientPage(f.u, &v.Server.Client, noDB),
+		{title: "Database", skip: func() bool { return !f.database() || !v.Server.is("sqlite") }, busy: "Looking…", check: f.connect, fields: func() []huh.Field {
+			return entries(&v.DBFiles, "SQLite file", "its full path, such as /srv/app/data.db", func(s string) error {
+				if len(entered(v.DBFiles)) == 0 {
+					return errors.New("enter at least one")
+				}
+				return fullPath(s)
+			})
+		}, again: func() bool { return another(&v.DBFiles) }},
+		{title: "Database", skip: noServer, busy: "Connecting…", check: f.connect, info: v.Server.info, fields: func() []huh.Field {
 			about := "empty when the account has none"
 			if !f.isNew {
 				about = "leave empty to keep the saved one"
 			}
-			return connection(&v.Host, &v.Port, &v.DB.User, &v.Password, about)
+			return v.Server.fields(&v.Host, &v.Port, &v.DB.User, &v.Password, about)
 		}},
-		{title: "Database", skip: noDB, fields: one(func() huh.Field {
+		{title: "Database", skip: noChoice, fields: one(func() huh.Field {
 			return pick("Which databases?", plural(len(v.Found), "database")+" found", &v.Which, huh.NewOption("Only the ones I choose", "some"),
 				huh.NewOption("All, also ones made later", "all"))
 		})},
-		{title: "Database", skip: func() bool { return !f.database() || v.Which == "all" }, fields: one(func() huh.Field {
+		{title: "Database", skip: func() bool { return noChoice() || v.Which == "all" }, fields: one(func() huh.Field {
 			var options []huh.Option[string]
 			for _, name := range v.Found {
 				options = append(options, huh.NewOption(clean(name), name))
@@ -229,20 +255,6 @@ func (f *jobForm) source() []page {
 		{title: "Files", skip: noFiles, fields: one(func() huh.Field {
 			return pickBool("What about links?", &v.Follow, "Save the link itself", "Save what it points to")
 		})},
-	}
-}
-
-func serverKind(value *string) huh.Field {
-	return pick("What kind of database server?", "", value, huh.NewOption("MySQL", "mysql"), huh.NewOption("MariaDB", "mariadb"),
-		huh.NewOption("PostgreSQL", "postgresql"))
-}
-
-func connection(host, port, user, password *string, about string) []huh.Field {
-	return []huh.Field{
-		input("Host", "or the full path of a socket", host, required("the host")),
-		input("Port", "empty means the usual one", port, number(true, 65535)),
-		input("User", "", user, required("the user")),
-		secret("Password", about, password, nil),
 	}
 }
 
@@ -311,26 +323,35 @@ func toInt(s string) int {
 
 func (f *jobForm) connect() job {
 	db, u := f.dbSource(), f.u
-	conn := dbdump.Conn{Type: db.Type, Host: db.Host, Port: db.Port, Socket: db.Socket, User: db.User, Password: f.v.Password}
+	conn := f.v.Server.conn(f.v.Host, f.v.Port, db.User, f.v.Password)
+	conn.Known = db.Databases
 	if conn.Password == "" && !f.isNew {
 		_, sec, _, _ := u.m.Settings()
 		conn.Password = sec.Databases[f.v.Name+"/"+f.v.Source]
 	}
 	return func(ctx context.Context) (func(), error) {
 		names, err := u.m.Databases(ctx, conn)
+		for _, file := range conn.Known {
+			if err == nil && conn.Type == "sqlite" && !slices.Contains(names, file) {
+				err = errors.New(file + " does not exist, or cannot be read")
+			}
+		}
 		return func() { f.v.Found = names }, err
 	}
 }
 
 func (f *jobForm) dbSource() config.Source {
 	s := f.v.DB
-	s.Name, s.Port, s.All = f.v.Source, toInt(f.v.Port), f.v.Which == "all"
+	at := f.v.Server.conn(f.v.Host, f.v.Port, s.User, "")
+	s.Name, s.Type, s.Container, s.Host, s.Port, s.Socket, s.User = f.v.Source, at.Type, at.Container, at.Host, at.Port, at.Socket, at.User
+	s.All = f.v.Which == "all" || s.Type == "redis"
 	if s.Name == "" {
 		s.Name = "db"
 	}
-	s.User = strings.TrimSpace(s.User)
-	s.Host, s.Socket = hostOrSocket(f.v.Host)
 	s.Databases = slices.Clone(s.Databases)
+	if s.Type == "sqlite" {
+		s.Databases, s.All = entered(f.v.DBFiles), false
+	}
 	if s.All {
 		s.Databases = nil
 	}
@@ -366,7 +387,26 @@ func (f *jobForm) destination() []page {
 			return nil
 		}
 		return push(newDestination(f.u, "", func(name string) tea.Cmd { v.Destination = name; return pop() }))
-	}}}
+	}}, {title: "Destination", skip: func() bool { return len(f.others()) == 0 }, info: func() string {
+		return "Copies protect you when " + clean(v.Destination) + " is lost. A copy that fails is made up for by the next backup."
+	}, fields: one(func() huh.Field {
+		var options []huh.Option[string]
+		for _, name := range f.others() {
+			options = append(options, huh.NewOption(name, name))
+		}
+		return chooseMany("Copies in other places? Choose with the space key, or none", &v.Copies, options).Validate(func([]string) error { return nil })
+	})}}
+}
+
+// others are the destinations that may hold a copy.
+func (f *jobForm) others() []string {
+	c, _, _, _ := f.u.m.Settings()
+	return slices.DeleteFunc(manage.Sorted(c.Destinations), func(name string) bool { return name == f.v.Destination })
+}
+
+func (f *jobForm) destinations() []string {
+	copies := slices.DeleteFunc(slices.Clone(f.v.Copies), func(name string) bool { return name == f.v.Destination })
+	return append([]string{f.v.Destination}, copies...)
 }
 
 func (f *jobForm) schedule() []page {
@@ -530,6 +570,70 @@ func (f *jobForm) keep() config.Retention {
 		KeepAllDays: toInt(f.v.KeepAllDays), MaxSizeMB: mb}
 }
 
+func (f *jobForm) commands() []page {
+	c := &f.v.Job.Commands
+	return []page{{title: "Commands", info: func() string {
+		return "Run by the shell of this server, as the user of Snapback. All may stay empty."
+	}, fields: func() []huh.Field {
+		return []huh.Field{
+			input("Before each backup", "when it fails, there is no backup", &c.Before, nil),
+			input("After a good backup", "", &c.Success, nil),
+			input("After a failed or partial one", "", &c.Failure, nil),
+			input("After every backup", "last of all, also when a command failed", &c.Always, nil),
+		}
+	}}, {title: "Commands", skip: func() bool { return !c.Any() }, fields: one(func() huh.Field {
+		return input("Minutes", "how long each command may take", &f.v.Minutes, number(false, 1440))
+	})}}
+}
+
+// restoreTest are the pages of Job.Test. The schedule of the form is the one of the test.
+func (f *jobForm) restoreTest() []page {
+	v := f.v
+	kinds := func() (out []string) {
+		for _, s := range v.Job.Sources {
+			if !s.IsFiles() && s.Type != "redis" && s.Type != "sqlite" {
+				out = append(out, s.Type)
+			}
+		}
+		return out
+	}
+	none := func() bool { return len(kinds()) == 0 }
+	same := func() bool { return none() || !v.Apart }
+	pages := f.schedule()
+	for i := range pages {
+		pages[i].title = "Restore test"
+	}
+	pages[0].info = func() string {
+		text := "The newest backup is loaded into databases of its own, checked, and removed again."
+		if v.Job.Encryption.Mode == "key" {
+			text += " This server has no private key, so it is done right after the next backup, from the same dumps."
+		}
+		return text
+	}
+	return slices.Concat(pages, []page{{title: "Restore test", skip: none, fields: one(func() huh.Field {
+		return pickBool("On which server?", &v.Apart, "The one the databases come from", "Another one, only for tests")
+	}), check: func() job {
+		return func(context.Context) (func(), error) {
+			return func() {
+				if v.Apart && f.isNew {
+					v.Server.set(kinds()[0], "")
+				}
+			}, nil
+		}
+	}},
+		v.Server.page(f.u, same),
+		v.Server.containerPage(same, func(c dbdump.Container) { v.DB.User, v.Password = c.User, c.Password }),
+		clientPage(f.u, &v.Server.Client, same),
+		{title: "Database", skip: same, busy: "Connecting…", check: f.connect, info: v.Server.info, fields: func() []huh.Field {
+			about := "empty when the account has none"
+			if !f.isNew {
+				about = "leave empty to keep the saved one"
+			}
+			return v.Server.fields(&v.Host, &v.Port, &v.DB.User, &v.Password, about)
+		}},
+	})
+}
+
 func (f *jobForm) notify(skip func() bool) []page {
 	return []page{{title: "Notifications", skip: skip, fields: one(func() huh.Field {
 		return pickBool("When do you want a message?", &f.v.Job.NotifySuccess, "Only when a backup fails", "After every backup")
@@ -539,7 +643,11 @@ func (f *jobForm) notify(skip func() bool) []page {
 // apply writes everything but the sources and the encryption into the job.
 func (f *jobForm) apply() config.Job {
 	j := f.v.Job
-	j.Destinations, j.Schedule, j.Retention = []string{f.v.Destination}, f.cron(), f.keep()
+	j.Schedule, j.Retention = f.cron(), f.keep()
+	j = j.WithDestinations(f.destinations())
+	if j.Commands.Minutes = toInt(f.v.Minutes); j.Commands.Minutes == config.DefaultMinutes {
+		j.Commands.Minutes = 0
+	}
 	return j
 }
 
@@ -562,7 +670,7 @@ func (f *jobForm) review() string {
 	for _, s := range f.sources() {
 		lines = append(lines, [2]string{"Back up", sourceText(s)})
 	}
-	lines = append(lines, [2]string{"Where to", f.v.Destination}, [2]string{"When", scheduleText(j.Schedule)},
+	lines = append(lines, [2]string{"Where to", strings.Join(j.Destinations, ", ")}, [2]string{"When", scheduleText(j.Schedule)},
 		[2]string{"Locked with", map[string]string{"password": "a new password", "own": "your own password", "key": "a new key pair", "public": "your public key"}[f.v.Encrypt]},
 		[2]string{"Keep", retentionText(j.Retention)})
 	var out []string
@@ -585,10 +693,29 @@ func sourceText(s config.Source) string {
 		where = s.Socket
 	}
 	what := strings.Join(s.Databases, ", ")
-	if s.All {
+	switch {
+	case s.Type == "sqlite":
+		return clean(what + " (sqlite)")
+	case s.Type == "redis":
+		what = "everything"
+	case s.All:
 		what = "all databases"
 	}
-	return clean(what + " (" + s.Type + ", " + s.User + "@" + where + ")")
+	if s.Container != "" {
+		where = "container " + s.Container
+	}
+	if s.User != "" {
+		where = s.User + "@" + where
+	}
+	return clean(what + " (" + s.Type + ", " + where + ")")
+}
+
+func testText(j config.Job) string {
+	text := scheduleText(j.Test.Schedule)
+	if s := j.Test.Server; s != nil {
+		text += ", on " + clean(cmp.Or(s.Container, s.Socket, s.Host))
+	}
+	return text
 }
 
 // newJobParts lists the parts of a job, so that one can be changed alone.
@@ -609,10 +736,18 @@ func newJobParts(u *env, name string) screen {
 		if j.NotifySuccess {
 			tell = "after every backup"
 		}
-		return append(out, row{id: "destination", cells: []string{"Destination", strings.Join(j.Destinations, ", ")}},
+		out = append(out, row{id: "destination", cells: []string{"Destination", strings.Join(j.Destinations, ", ")}},
 			row{id: "schedule", cells: []string{"Schedule", scheduleText(j.Schedule)}},
 			row{id: "encryption", cells: []string{"Encryption", clean(lock)}},
-			row{id: "retention", cells: []string{"Retention", retentionText(j.Retention)}},
+			row{id: "retention", cells: []string{"Retention", retentionText(j.Retention)}})
+		for _, name := range j.Destinations[1:] {
+			out = append(out, row{id: "retention " + name, cells: []string{"Retention of " + name, retentionText(j.Rules(name))}})
+		}
+		var when []string
+		for _, l := range j.Commands.List() {
+			when = append(when, l[0])
+		}
+		return append(out, row{id: "test", cells: []string{"Restore test", testText(j)}}, row{id: "commands", cells: []string{"Commands", cmp.Or(strings.Join(when, ", "), "none")}},
 			row{id: "notify", cells: []string{"Notifications", tell}})
 	}, actions: []action{
 		{"enter", "Change", true, func(id string) tea.Cmd { return push(newJobPart(u, name, id)) }},
@@ -640,7 +775,15 @@ func newJobParts(u *env, name string) screen {
 func newJobPart(u *env, name, part string) screen {
 	c, _, _, _ := u.m.Settings()
 	old, exists := c.Jobs[name]
-	f, n := readJob(u, name, old), &notice{}
+	copied, isCopy := strings.CutPrefix(part, "retention ")
+	start := old
+	if isCopy {
+		start.Retention = old.Rules(copied)
+	}
+	if part == "test" {
+		start.Schedule = old.Test.Schedule
+	}
+	f, n := readJob(u, name, start), &notice{}
 	source, isSource := strings.CutPrefix(part, "source ")
 	at := slices.IndexFunc(old.Sources, func(s config.Source) bool { return s.Name == source })
 	if !exists || isSource && at < 0 {
@@ -672,6 +815,31 @@ func newJobPart(u *env, name, part string) screen {
 	case part == "encryption":
 		pages = f.encryption()
 		change = func(ch *manage.JobChange) { f.given(ch) }
+	case part == "commands":
+		pages = f.commands()
+	case part == "test":
+		f.isNew = old.Test.Server == nil
+		if !f.isNew {
+			f.readSource(*old.Test.Server)
+			f.v.Apart = true
+		}
+		f.v.Source, f.v.Server.tests = config.TestServer, true
+		pages = f.restoreTest()
+		change = func(ch *manage.JobChange) {
+			ch.Job.Test = config.RestoreTest{Schedule: f.cron()}
+			if !f.v.Apart {
+				return
+			}
+			s := f.dbSource()
+			s.Name, s.All, s.Databases = "test", false, nil
+			ch.Job.Test.Server = &s
+			if f.isNew || f.v.Password != "" {
+				ch.DBPasswords = map[string]string{config.TestServer: f.v.Password}
+			}
+		}
+	case isCopy:
+		pages = f.retention()
+		change = func(ch *manage.JobChange) { ch.Job = old.WithRules(copied, f.keep()) }
 	case part == "retention":
 		pages = f.retention()
 	default:

@@ -4,6 +4,7 @@ package testkit
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -204,8 +205,9 @@ func (f *FakeDB) List(ctx context.Context) ([]string, error) {
 }
 func (f *FakeDB) Size(context.Context, string) (int64, error) { return max(f.Bytes, 1), nil }
 func (f *FakeDB) Inspect(_ context.Context, db string) (archive.DBMeta, error) {
-	return archive.DBMeta{Name: db, Type: "mysql"}, nil
+	return archive.DBMeta{Name: db, Type: cmp.Or(f.Conn.Type, "mysql")}, nil
 }
+func (f *FakeDB) Tables(context.Context, string) ([]string, error) { return nil, nil }
 func (f *FakeDB) Dump(ctx context.Context, db string, w io.Writer) error {
 	_, err := io.WriteString(w, f.Data[db])
 	return errors.Join(err, f.call(ctx, "dump "+db))
@@ -234,6 +236,12 @@ func (f *FakeDB) Load(ctx context.Context, db string, r io.Reader) error {
 	return err
 }
 
+// Container is what docker tells about one running container.
+func Container(name, image string, env ...string) string {
+	b, _ := json.Marshal([]any{map[string]any{"Name": "/" + name, "Config": map[string]any{"Image": image, "Env": env}}})
+	return string(b)
+}
+
 // FakeRunner stands in for the person's real crontab and for missing programs.
 type FakeRunner struct {
 	runner.Runner
@@ -242,6 +250,7 @@ type FakeRunner struct {
 	missing []string
 	Refuse  func(crontab string) bool // makes writing this crontab fail
 	Rclone  string                    // its version, when it matters
+	Docker  string                    // what docker tells about the running containers, as JSON
 }
 
 // Lack sets the programs that are not installed.
@@ -265,6 +274,13 @@ func (f *FakeRunner) Run(ctx context.Context, c runner.Cmd) error {
 		_, err := fmt.Fprintf(c.Stdout, "rclone v%s\n- os/version: test\n", cmp.Or(f.Rclone, "1.76.1"))
 		return err
 	}
+	if c.Name == "docker" && f.Docker == "" {
+		return nil
+	}
+	if c.Name == "docker" {
+		_, err := io.WriteString(c.Stdout, map[bool]string{true: "id\n", false: f.Docker}[c.Args[0] == "ps"])
+		return err
+	}
 	if c.Name != "crontab" {
 		return f.Runner.Run(ctx, c)
 	}
@@ -286,6 +302,8 @@ type World struct {
 	DB                  *FakeDB
 	Run                 *FakeRunner
 	Store               *Calls
+	Far                 string // the folder of any destination whose bucket is "far"
+	FarStore            *Calls
 }
 
 // New makes an empty home, a bucket, the database "shop" and a folder with a.txt.
@@ -295,7 +313,8 @@ func New(t *testing.T) *World {
 		t.Skip("run as an ordinary user, so that /etc is never touched")
 	}
 	w := &World{T: t, Home: t.TempDir(), Bucket: t.TempDir(), Files: t.TempDir(),
-		DB: &FakeDB{Data: map[string]string{"shop": "shop data"}, Fail: map[string]error{}}, Run: &FakeRunner{}, Store: &Calls{}}
+		DB: &FakeDB{Data: map[string]string{"shop": "shop data"}, Fail: map[string]error{}}, Run: &FakeRunner{}, Store: &Calls{},
+		Far: t.TempDir(), FarStore: &Calls{}}
 	t.Setenv("HOME", w.Home)
 	w.FixStorage()
 	Must(t, os.WriteFile(filepath.Join(w.Files, "a.txt"), []byte("hello"), 0o600))
@@ -318,7 +337,10 @@ func (w *World) Engine() (*engine.Engine, error) {
 	w.Run.Runner = e.Runner
 	e.Runner = w.Run
 	e.OpenDB = func(c dbdump.Conn) (dbdump.Driver, error) { w.DB.Conn = c; return w.DB, nil }
-	e.OpenStorage = func(config.Destination, config.S3Keys) (storage.Store, error) {
+	e.OpenStorage = func(d config.Destination, _ config.S3Keys) (storage.Store, error) {
+		if d.Bucket == "far" {
+			return DirStore{Root: w.Far, Calls: w.FarStore}, nil
+		}
 		return DirStore{Root: w.Bucket, Calls: w.Store}, nil
 	}
 	return e, nil
@@ -332,10 +354,15 @@ func (w *World) Settings() (config.Config, config.Secrets) {
 }
 
 // Objects lists the bucket.
-func (w *World) Objects() (out []string) {
-	Must(w.T, filepath.WalkDir(w.Bucket, func(p string, d os.DirEntry, err error) error {
+func (w *World) Objects() []string { return w.objects(w.Bucket) }
+
+// FarObjects lists the bucket of the second destination.
+func (w *World) FarObjects() []string { return w.objects(w.Far) }
+
+func (w *World) objects(dir string) (out []string) {
+	Must(w.T, filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
-			rel, _ := filepath.Rel(w.Bucket, p)
+			rel, _ := filepath.Rel(dir, p)
 			out = append(out, rel)
 		}
 		return err

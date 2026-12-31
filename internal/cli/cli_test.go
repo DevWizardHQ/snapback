@@ -329,6 +329,10 @@ func TestDestinationIsTestedBeforeSaving(t *testing.T) {
 	}
 }
 
+func failing(err error) func(context.Context, string) error {
+	return func(context.Context, string) error { return err }
+}
+
 func (w *world) backedUp() {
 	w.t.Helper()
 	w.ready()
@@ -782,6 +786,18 @@ func TestSelfCheck(t *testing.T) {
 	}
 	must(t, os.WriteFile(w.Paths().Config(), append(before, "\n[unknown]\n"...), 0o600))
 	if r := w.do(nil, "self-check"); r.code != 1 || !strings.Contains(r.err, "unknown") {
+		t.Errorf("got %+v", r)
+	}
+}
+
+func TestDoctorCommand(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	if r := w.do(nil, "doctor"); r.code != 0 || !strings.Contains(r.out, "✓ settings") || !strings.Contains(r.out, "✓ programs") {
+		t.Errorf("got %+v", r)
+	}
+	w.Run.Lack("rclone")
+	if r := w.do(nil, "doctor"); r.code != 1 || !strings.Contains(r.out, "✗ rclone: rclone is not installed\n    Fix: ") || !strings.Contains(r.err, "problems: 1") {
 		t.Errorf("got %+v", r)
 	}
 }

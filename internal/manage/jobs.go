@@ -52,6 +52,9 @@ func (m *Manager) SaveJob(ctx context.Context, name string, ch JobChange, isNew 
 		}
 		for key := range s.Databases {
 			job, source, _ := strings.Cut(key, "/")
+			if source == config.TestServer && ch.Job.Test.Server != nil {
+				continue
+			}
 			if job == name && !slices.ContainsFunc(ch.Job.Sources, func(s config.Source) bool { return s.Name == source }) {
 				delete(s.Databases, key)
 			}
@@ -88,7 +91,7 @@ func (m *Manager) changeJob(name string, f func(*config.Job) error) error {
 }
 
 func (m *Manager) since(old, now config.Job) time.Time {
-	if now.Enabled && (!old.Enabled || old.Schedule != now.Schedule) {
+	if now.Enabled && (!old.Enabled || old.Schedule != now.Schedule || old.Test.Schedule != now.Test.Schedule) {
 		return m.Eng.Now().UTC().Truncate(time.Second)
 	}
 	return old.Since
@@ -205,6 +208,19 @@ func (m *Manager) Databases(ctx context.Context, conn dbdump.Conn) (names []stri
 		return nil, err
 	}
 	return d.List(ctx)
+}
+
+func (m *Manager) HasDocker() bool { return m.Eng.Runner.Look(dbdump.Docker) == nil }
+
+// Containers lists the running containers of databases. Their passwords are kept out of every message.
+func (m *Manager) Containers(ctx context.Context) ([]dbdump.Container, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	all, err := dbdump.Containers(ctx, m.Eng.Runner)
+	for _, c := range all {
+		m.Eng.Redactor.Add(c.Password)
+	}
+	return all, err
 }
 
 // Unlock makes an opener from a private key or a password.

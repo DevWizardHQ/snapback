@@ -3,9 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -59,14 +57,6 @@ func (a *app) missingToolsCmd() *cobra.Command {
 	}}
 }
 
-// typed is the command as this person has to type it.
-func (a *app) typed(command string) string {
-	if a.eng.Paths.Root && os.Getenv("SUDO_USER") != "" {
-		return "sudo " + a.m.Command() + " " + command
-	}
-	return a.m.Command() + " " + command
-}
-
 func (a *app) updateCmd() *cobra.Command {
 	var check, yes bool
 	c := &cobra.Command{Use: "update", Aliases: []string{"upgrade"}, Short: "Install a newer version of Snapback", Args: cobra.NoArgs}
@@ -81,7 +71,7 @@ func (a *app) updateCmd() *cobra.Command {
 			fmt.Fprintf(a.out, "Snapback %s is the newest version\n", engine.Version)
 			return nil
 		}
-		fmt.Fprintf(a.out, "Installed: %s\nNew:       %s, published %s\n\n%s\n\n", engine.Version, r.Version, r.Published.Format(time.DateOnly), runner.CleanLines(r.Notes))
+		fmt.Fprintf(a.out, "Installed: %s\nNew:       %s\n\n%s\n\n", engine.Version, r.Name(), runner.CleanLines(r.Notes))
 		if check {
 			return nil
 		}
@@ -91,7 +81,7 @@ func (a *app) updateCmd() *cobra.Command {
 		if err := a.m.Update(c.Context(), r.Version); err != nil {
 			return err
 		}
-		a.say("Snapback %s is installed. To go back to %s: %s", r.Version, engine.Version, a.typed("rollback"))
+		a.say("Snapback %s is installed. To go back to %s: %s", r.Version, engine.Version, a.m.Typed("rollback"))
 		return nil
 	}
 	return c

@@ -4,7 +4,6 @@ import (
 	"context"
 	"regexp"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -62,7 +61,7 @@ func (s *updates) found(r *update.Release, err error) {
 	case r == nil:
 		s.show("", good(clean(engine.Version)+" is the newest version"))
 	default:
-		s.show(append([]string{faint.Render(pad("New", 12)) + clean(r.Version) + ", published " + r.Published.Format(time.DateOnly), ""}, notes(r.Notes)...)...)
+		s.show(append([]string{faint.Render(pad("New", 12)) + clean(r.Name()), ""}, notes(r.Notes)...)...)
 		s.choices = append(s.choices, choice{"enter", "Update", open(func() screen { return newInstall(s.u, r.Version) })})
 	}
 	s.back()

@@ -101,6 +101,31 @@ func TestNewestErrors(t *testing.T) {
 	}
 }
 
+// GitHub limits its API per address, which many servers may share, but not its downloads.
+func TestNewestWithoutAPI(t *testing.T) {
+	latest := "2.1.0"
+	c := client(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases/latest/download/checksums.txt":
+			_, _ = w.Write([]byte("00  snapback_" + latest + "_darwin_arm64.tar.gz\n00  snapback_" + latest + "_linux_amd64.tar.gz\n"))
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	})
+	r, err := c.Newest(ctx, "2.0.0")
+	must(t, err)
+	if r == nil || r.Version != "2.1.0" || !strings.Contains(r.Notes, c.Site+"/releases") {
+		t.Errorf("got %+v", r)
+	}
+	if r, err := c.Newest(ctx, "2.1.0"); r != nil || err != nil {
+		t.Errorf("got %+v, %v", r, err)
+	}
+	latest = "x"
+	if r, err := c.Newest(ctx, "2.0.0"); r != nil || err == nil || !strings.Contains(err.Error(), "no more requests") {
+		t.Errorf("got %+v, %v", r, err)
+	}
+}
+
 func TestSilentServer(t *testing.T) {
 	old := answerTime
 	answerTime = 50 * time.Millisecond

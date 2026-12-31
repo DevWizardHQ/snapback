@@ -2,6 +2,7 @@ package manage
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,4 +144,22 @@ func TestUpdateNeedsRights(t *testing.T) {
 	must(t, os.Chmod(filepath.Dir(m.Self), 0o700))
 	wants(t, err, "sudo")
 	holds(t, m.Self, "2.0.0")
+}
+
+func TestRollbackToTheTimeBeforeSettings(t *testing.T) {
+	w, m := installed(t)
+	ctx := context.Background()
+	must(t, m.ApplySchedule(ctx))
+	if !strings.Contains(w.Run.Crontab, "shop") {
+		t.Fatalf("crontab: %q", w.Run.Crontab)
+	}
+	must(t, m.Update(ctx, "2.0.1"))
+	kept := w.Paths().Previous()
+	must(t, errors.Join(os.Remove(filepath.Join(kept, "config.toml")), os.Remove(filepath.Join(kept, "secrets.toml")),
+		os.WriteFile(filepath.Join(kept, "info.json"), []byte(`{"version":"2.0.0","settings":0}`), 0o600)))
+	_, err := m.Rollback(ctx)
+	must(t, err)
+	if strings.Contains(w.Run.Crontab, "shop") {
+		t.Errorf("crontab: %q", w.Run.Crontab)
+	}
 }

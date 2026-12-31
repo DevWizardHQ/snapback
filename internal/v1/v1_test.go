@@ -65,7 +65,7 @@ func TestImportMapsEverything(t *testing.T) {
 	if !reflect.DeepEqual(got.Secrets.Passwords, map[string][]string{JobName: {"testpass123"}}) || got.Secrets.V1Zip[JobName] != "testpass123" || got.NeedsPassword {
 		t.Errorf("got %+v", got.Secrets)
 	}
-	if got.Channel != (config.Channel{Name: ChannelName, Type: "slack"}) || got.Secrets.Webhooks[ChannelName] != "https://hooks.slack.com/services/T/B/X" {
+	if !reflect.DeepEqual(got.Channel, config.Channel{Name: ChannelName, Type: "slack"}) || got.Secrets.Webhooks[ChannelName] != "https://hooks.slack.com/services/T/B/X" {
 		t.Errorf("got %+v", got.Channel)
 	}
 	c := config.Config{Destinations: map[string]config.Destination{DestinationName: got.Destination}, Jobs: map[string]config.Job{JobName: got.Job}, Notify: []config.Channel{got.Channel}}

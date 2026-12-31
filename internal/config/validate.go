@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/mail"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -15,7 +16,9 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-const CurrentVersion = 1
+const CurrentVersion = 3
+
+var containerRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 var nameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
@@ -104,10 +107,43 @@ func (c Config) Validate() error {
 		if err := checkName("notification name", ch.Name); err != nil {
 			return err
 		}
-		switch ch.Type {
-		case "slack", "discord", "webhook":
-		default:
-			return fmt.Errorf("notification %s: unknown type %q", ch.Name, ch.Type)
+		if err := ch.validate(); err != nil {
+			return fmt.Errorf("notification %s: %w", ch.Name, err)
+		}
+	}
+	return nil
+}
+
+var chatRule = regexp.MustCompile(`^(-?[0-9]+|@[A-Za-z0-9_]+)$`)
+
+func (c Channel) validate() error {
+	switch c.Type {
+	case "slack", "discord", "webhook":
+		return nil
+	case "telegram":
+		if !chatRule.MatchString(c.Chat) {
+			return fmt.Errorf("chat %q: use the number of a chat, or @ and the name of a channel", c.Chat)
+		}
+		return nil
+	case "email":
+	default:
+		return fmt.Errorf("unknown type %q", c.Type)
+	}
+	switch {
+	case c.Host == "" || strings.ContainsAny(c.Host, " /\r\n\t@"):
+		return errors.New("enter the name of the mail server, such as smtp.example.com")
+	case c.Port < 0 || c.Port > 65535:
+		return errors.New("the port is a number up to 65535")
+	case !slices.Contains([]string{"starttls", "tls", "none"}, c.Security):
+		return fmt.Errorf("security %q: use starttls, tls or none", c.Security)
+	case c.Security == "none" && c.User != "" && !LocalHost(c.Host):
+		return errors.New("a password is only sent over an encrypted connection; use starttls or tls")
+	case len(c.To) == 0:
+		return errors.New("enter at least one receiver")
+	}
+	for _, a := range append([]string{c.From}, c.To...) {
+		if _, err := mail.ParseAddress(a); err != nil {
+			return fmt.Errorf("%q is not an email address", a)
 		}
 	}
 	return nil
@@ -152,11 +188,35 @@ func (c Config) validateJob(j Job) error {
 	if len(j.Destinations) == 0 {
 		return errors.New("needs a destination")
 	}
-	if len(j.Destinations) > 1 {
-		return errors.New("this version supports one destination per job")
+	for i, name := range j.Destinations {
+		if _, ok := c.Destinations[name]; !ok {
+			return fmt.Errorf("destination %q does not exist", name)
+		}
+		if slices.Contains(j.Destinations[:i], name) {
+			return fmt.Errorf("destination %s is listed twice", name)
+		}
+		for _, other := range j.Destinations[:i] {
+			if c.Destinations[other].place() == c.Destinations[name].place() {
+				return fmt.Errorf("destinations %s and %s are the same place", other, name)
+			}
+		}
 	}
-	if _, ok := c.Destinations[j.Destinations[0]]; !ok {
-		return fmt.Errorf("destination %q does not exist", j.Destinations[0])
+	for _, name := range sortedKeys(j.CopyRetention) {
+		if !slices.Contains(j.Destinations[1:], name) {
+			return fmt.Errorf("copy_retention: %q is not another destination of this job", name)
+		}
+		if err := j.CopyRetention[name].Validate(); err != nil {
+			return fmt.Errorf("destination %s: %w", name, err)
+		}
+	}
+	if m := j.Commands.Minutes; m < 0 || m > 24*60 {
+		return errors.New("commands: the time limit is 1 to 1440 minutes")
+	}
+	if c := j.Commands; strings.ContainsRune(c.Before+c.Success+c.Failure+c.Always, 0) {
+		return errors.New("commands: a command has a character that is not text")
+	}
+	if err := j.validateTest(); err != nil {
+		return fmt.Errorf("restore test: %w", err)
 	}
 	if j.Schedule != "" {
 		if _, err := ParseSchedule(j.Schedule); err != nil {
@@ -175,9 +235,56 @@ func (c Config) validateJob(j Job) error {
 	return j.Retention.Validate()
 }
 
+func (j Job) validateTest() error {
+	if j.Test.Schedule != "" {
+		if _, err := ParseSchedule(j.Test.Schedule); err != nil {
+			return err
+		}
+		if j.Encryption.Mode == "key" && !slices.ContainsFunc(j.Sources, func(s Source) bool { return !s.IsFiles() }) {
+			return errors.New("without the private key only databases can be tested on a schedule, and this job has none")
+		}
+	}
+	s := j.Test.Server
+	if s == nil {
+		return nil
+	}
+	if !slices.Contains([]string{"mysql", "mariadb", "postgresql", "mongodb"}, s.Type) {
+		return fmt.Errorf("a test server cannot be of type %q", s.Type)
+	}
+	if s.Container != "" && !containerRule.MatchString(s.Container) {
+		return fmt.Errorf("container %q is not a valid name", s.Container)
+	}
+	family := func(kind string) string { return strings.Replace(kind, "mariadb", "mysql", 1) }
+	for _, o := range j.Sources {
+		if !o.IsFiles() && o.Type != "redis" && o.Type != "sqlite" && family(o.Type) != family(s.Type) {
+			return fmt.Errorf("the test server is of type %s, and source %s of type %s; put it in a job of its own", s.Type, o.Name, o.Type)
+		}
+	}
+	return nil
+}
+
 func (s Source) validate() error {
 	switch s.Type {
-	case "mysql", "mariadb", "postgresql":
+	case "mysql", "mariadb", "postgresql", "mongodb", "redis", "sqlite":
+		if s.Container != "" && !containerRule.MatchString(s.Container) {
+			return fmt.Errorf("container %q is not a valid name", s.Container)
+		}
+		if s.Type == "redis" {
+			if !s.All || len(s.Databases) > 0 {
+				return errors.New("Redis can only be backed up as a whole")
+			}
+			return nil
+		}
+		if s.Type == "sqlite" {
+			if s.All || s.Container != "" || s.Host+s.Socket+s.User != "" || s.Port != 0 {
+				return errors.New("SQLite has only databases: the full paths of its files")
+			}
+			for _, p := range s.Databases {
+				if !filepath.IsAbs(p) {
+					return fmt.Errorf("database %q must be a full path", p)
+				}
+			}
+		}
 		if len(s.Databases) == 0 && !s.All {
 			return errors.New("databases: choose at least one, or all")
 		}
