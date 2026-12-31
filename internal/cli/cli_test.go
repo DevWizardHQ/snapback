@@ -749,7 +749,7 @@ func TestLogRotation(t *testing.T) {
 }
 
 func TestCommandsAreDocumented(t *testing.T) {
-	b, err := os.ReadFile("../../docs/commands.md")
+	b, err := os.ReadFile("../../README.md")
 	must(t, err)
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
@@ -758,11 +758,11 @@ func TestCommandsAreDocumented(t *testing.T) {
 		}
 		if !c.HasSubCommands() {
 			if !strings.Contains(string(b), "`"+c.CommandPath()) {
-				t.Errorf("docs/commands.md does not mention %s", c.CommandPath())
+				t.Errorf("the README does not mention %s", c.CommandPath())
 			}
 			c.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
 				if name := strings.TrimSuffix(f.Name, "-stdin"); f.Name != "help" && !strings.Contains(string(b), "--"+name) {
-					t.Errorf("docs/commands.md does not mention --%s of %s", f.Name, c.CommandPath())
+					t.Errorf("the README does not mention --%s of %s", f.Name, c.CommandPath())
 				}
 			})
 		}

@@ -317,8 +317,8 @@ func (w *Writer) Close() (Sum, error) {
 	_ = w.fail(w.tar.Close())
 	_ = w.fail(w.zstd.Close())
 	_ = w.fail(w.age.Close())
-	w.fail(w.file.Sync())
-	w.fail(w.file.Close())
+	_ = w.fail(w.file.Sync())
+	_ = w.fail(w.file.Close())
 	if w.err != nil {
 		return Sum{}, w.err
 	}

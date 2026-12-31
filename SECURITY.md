@@ -12,4 +12,4 @@ real passwords, keys, backups and logs that have not been cleaned. If a real sec
 Fixes go into the newest stable release. v1 stores its settings in a file other users may be able to read; if you still
 run it, limit that file with `chmod 600` and change the passwords in it.
 
-How Snapback protects your data, and what it does not protect against, is described in [docs/security.md](docs/security.md).
+How Snapback protects your data, and what it does not protect against, is described in the [README](README.md#security).

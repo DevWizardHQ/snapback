@@ -28,6 +28,11 @@ a completely new server.
 - **Secrets stay secret.** Settings are readable by their owner only, and no password appears in a command line, a log or
   a notification.
 
+## Contents
+
+[Install](#install) · [First backup](#first-backup) · [Restore](#restore) · [Retention](#retention) ·
+[Security](#security) · [Commands](#commands) · [Upgrading from v1](#upgrading-from-v1) · [Not there yet](#not-there-yet)
+
 ## Install
 
 Snapback runs on Linux and macOS, on x86-64 and ARM64. It needs [rclone](https://rclone.org/install/) and the client
@@ -45,7 +50,7 @@ sudo install snapback /usr/local/bin/
 Run it as root to back up a whole server. Run it as an ordinary user to back up only what that user can read; settings
 then live in `~/.snapback`.
 
-## First backup in five steps
+## First backup
 
 ```bash
 # 1. Name this server
@@ -57,37 +62,83 @@ sudo snapback destination add main --bucket my-backups --region eu-central-1 --a
 # 3. Say what to back up, and when; it asks for the database password
 sudo snapback job add shop --type mysql --user backup --database shop --path /var/www/shop --schedule "0 2 * * *"
 
-# 4. Run it once now
+# 4. Run it once now, and look at it
 sudo snapback backup shop
-
-# 5. See it
 sudo snapback list shop
+
+# 5. Hear about failures; it asks for the webhook address
+sudo snapback notify add ops --type slack
 ```
 
 Step 3 shows a generated backup password and asks you to type it back from where you saved it. **Keep it somewhere away
 from the server.** Without it, nobody can open the backups after the server is lost.
 
-The [getting started guide](docs/getting-started.md) goes through each step.
+- **Storage other than AWS:** add `--provider` and `--endpoint`, for example
+  `--provider Cloudflare --endpoint https://ACCOUNT.r2.cloudflarestorage.com`. For an rclone remote you already have, use
+  `--remote NAME --bucket BUCKET`.
+- **What to back up:** `--type` is `mysql`, `mariadb` or `postgresql`. Repeat `--database`, or use `--all-databases`.
+  `--path` can be repeated, works without a database, and takes `--exclude`.
+- **When:** `--schedule` is a [cron expression](https://crontab.guru). Without it, the job runs only when you start it.
 
 ## Restore
 
+A backup you have never restored is only a hope. Try it once; the first command does not touch the original.
+
 ```bash
-# Next to the original, under a new name
+# A database, next to the original, under a new name
 sudo snapback restore shop --db shop:shop_copy
 
-# Over the original; Snapback keeps a safety copy of the present data for 7 days
+# Over the original
 sudo snapback restore shop --db shop --overwrite
 
-# Files, into a folder of your choice
+# Files, into another folder, or back in their place
 sudo snapback restore shop --files /var/www/shop --to /tmp/restored
+sudo snapback restore shop --files /var/www/shop --in-place
 ```
 
-On a new server, or without Snapback at all: see the [restore guide](docs/restore.md).
+Without `--backup ID`, the newest complete backup is used. `--overwrite` asks you to type the database name, keeps an
+encrypted copy of the present data for 7 days, and puts it back if the restore fails. If the job's database account may
+not create databases, Snapback asks for an admin account, uses it for this restore only, and does not save it.
+
+### The server is gone
+
+On any machine with Snapback, with the storage keys and the backup password or private key:
+
+```bash
+sudo snapback destination add main --bucket my-backups --region eu-central-1 --access-key-id AKIAEXAMPLE
+sudo snapback list --all-servers
+sudo snapback restore shop --server web-1-a1b2c3 --db shop --db-type mysql --db-user root
+```
+
+If this machine takes the place of the old one, continue its backups with `snapback server adopt web-1-a1b2c3`. Do this
+only when the old server is gone for good: two servers with one identity would delete each other's backups.
+
+### Without Snapback
+
+Download the `.tar.zst.age` file from your storage and use the free [age](https://github.com/FiloSottile/age) and
+[zstd](https://github.com/facebook/zstd) tools:
+
+```bash
+age -d backup.tar.zst.age | zstd -d | tar -x              # password: age asks for it
+age -d -i key.txt backup.tar.zst.age | zstd -d | tar -x   # private key, saved in key.txt
+```
+
+You get SQL dumps in `databases/` and your files in `files/`.
 
 ## Retention
 
+Each job has five counts. A backup is kept when **any** of them wants it, and `0` turns one off.
+
+| Rule | Default | Keeps |
+|---|---|---|
+| `--last` | 3 | the newest backups, whatever their date |
+| `--daily` | 7 | the newest backup of each of the last 7 days that have one |
+| `--weekly` | 4 | the same for weeks, which start on Monday |
+| `--monthly` | 12 | the same for months |
+| `--yearly` | 3 | the same for years |
+
 ```bash
-sudo snapback job edit shop --last 3 --daily 7 --weekly 4 --monthly 12 --yearly 3
+sudo snapback job edit shop --daily 14 --monthly 6
 sudo snapback prune shop --dry-run
 ```
 
@@ -97,28 +148,214 @@ KEEP    2026-12-30 02:00  1.2 GB  last, daily
 DELETE  2026-12-19 02:00  1.1 GB  no rule keeps it
 ```
 
-Old backups are pruned after every complete backup. Pin the ones you want to keep: `snapback pin shop <id>`. More in the
-[retention guide](docs/retention.md).
+`--keep-all-days 7` also keeps every backup of the last 7 days. `--max-size-mb 5000` deletes the oldest ones above that
+size, but never the newest `--last` ones.
 
-## Coming from v1
+Pruning runs after every complete backup, and never after a failed or partial one. The newest complete backup, pinned
+backups (`snapback pin shop <id>`), v1 ZIP files and files Snapback did not make are never deleted by it.
+
+## Security
+
+Every backup is encrypted on your server before it is uploaded. You choose how for each job:
+
+| | Password (default) | Key pair (`--encryption key`) |
+|---|---|---|
+| On the server | the password | only the public key |
+| Someone who breaks into the server | can open the backups | cannot open them |
+| Restore on the same server | asks nothing | asks for the private key |
+| You lose it, but the server lives | still works | the backups can never be opened |
+| You lose it, and the server too | the backups can never be opened | the backups can never be opened |
+
+Think of a key pair as a letter box: the public key is the slot, and anyone may put letters in. The private key is the
+only thing that opens the box, and it is not on the server. Snapback shows it once and never saves it. To use one key for
+many servers, make it on your own computer with `age-keygen -o snapback-key.txt` and give each job the `--public-key`.
+
+- **Secrets** are kept in a file only its owner can read (`0600`). They are never given on a command line, and do not
+  appear in logs, notifications, errors or `config show`.
+- **Not encrypted:** a small `.json` file beside each backup, so that backups can be listed without a password. It holds
+  the server and job name, dates, sizes, and the names of databases and top-level folders.
+- **Not protected against:** whoever has root on the server, and whoever has your storage key and deletes the backups.
+  Turn on versioning or object lock at your storage provider against the second.
+
+Found a problem? See the [security policy](SECURITY.md).
+
+## Commands
+
+`snapback <command> --help` shows the same on your terminal. Secrets are never given on the command line: Snapback asks
+for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
+
+<details>
+<summary><b>Back up, list, prune</b></summary>
+
+| Command | What it does |
+|---|---|
+| `snapback backup [job]` | Back up now. The job can be left out when there is only one. |
+| `snapback list [job]` | List backups, unfinished uploads and v1 ZIP files. |
+| `snapback download <job> <id> [folder]` | Save a backup, still encrypted, in a folder. |
+| `snapback verify <job> <id>` | Download a backup and check it is intact. |
+| `snapback pin <job> <id>` | Protect a backup from pruning. |
+| `snapback unpin <job> <id>` | Let it be pruned again. |
+| `snapback prune [job]` | Show and delete the backups no retention rule keeps. |
+| `snapback restore [job]` | Restore databases and files. See [Restore](#restore). |
+
+| Flag | For | Meaning |
+|---|---|---|
+| `--all` | `backup` | Run every enabled job. |
+| `--only db`, `--only files` | `backup` | Back up one kind only. The result counts as partial and never replaces a complete backup. |
+| `--scheduled` | `backup` | Print errors only. Cron uses this. |
+| `--json` | `list` | Print JSON. |
+| `--all-servers` | `list` | List every server found in the destination. |
+| `--server NAME-ID`, `--destination NAME` | `list`, `download`, `verify`, `restore` | Look at another server or destination. |
+| `--dry-run` | `prune` | Only show what would be deleted. |
+| `--v1 FILE` | `prune` | Delete this v1 ZIP instead. Can be repeated. |
+| `--yes` | `prune`, `restore` and others | Do not ask. |
+
+</details>
+
+<details>
+<summary><b>Restore flags</b></summary>
+
+| Flag | Meaning |
+|---|---|
+| `--backup ID` | Which backup. Without it, the newest complete one. |
+| `--db NAME`, `--db NAME:NEW_NAME` | Database to restore, optionally under a new name. Can be repeated. |
+| `--overwrite` | Replace databases that exist. |
+| `--files PATH` | File or folder, by its original path; `/` is everything. Can be repeated. |
+| `--to FOLDER` or `--in-place` | Where the files go. |
+| `--file FILE` | Restore from a local backup file. |
+| `--password-file`, `--key-file` | Backup password or private key, when it is not saved on this server. |
+| `--db-type`, `--db-host`, `--db-port`, `--db-socket`, `--db-user`, `--db-password-file` | Restore into this database server instead of the job's own. |
+| `--admin-user`, `--admin-password-file` | Database account for this restore only; never saved. |
+| `--create-roles` | Create missing PostgreSQL roles, without login. |
+| `--no-safety` | Do not keep a copy of a database before replacing it. |
+
+</details>
+
+<details>
+<summary><b>Jobs</b></summary>
+
+| Command | What it does |
+|---|---|
+| `snapback job list` | List jobs with their schedule and last run. |
+| `snapback job add <name>` | Make a job. |
+| `snapback job edit <name>` | Change a job. Only the flags you give are changed. |
+| `snapback job enable <name>` | Let a job run. Asks for proof that you saved the password or key: `--password-file` or `--key-file` without a terminal. |
+| `snapback job disable <name>` | Stop a job from running. |
+| `snapback job remove <name>` | Remove a job. Its backups stay in storage. |
+
+| Flag of `add` and `edit` | Meaning |
+|---|---|
+| `--type`, `--host`, `--port`, `--socket`, `--user` | The database server. |
+| `--password-file`, `--no-password` | Its password, or that it has none. |
+| `--database NAME`, `--all-databases` | What to back up from it. |
+| `--path`, `--exclude`, `--follow-symlinks` | Files to back up. |
+| `--source NAME` | Which source the flags describe, when a job has several. A new name adds one. |
+| `--remove-source NAME` | Remove a source (`edit` only). |
+| `--destination NAME` | Where the backups go. |
+| `--schedule "0 2 * * *"` | When to run. Empty means by hand only. |
+| `--encryption password` or `--encryption key` | How backups are locked. |
+| `--backup-password-file` | Your own backup password instead of a generated one. |
+| `--new-password` | Make a new backup password (`edit` only). Older backups keep theirs. |
+| `--public-key age1...` | Use a key pair you already have. |
+| `--last`, `--daily`, `--weekly`, `--monthly`, `--yearly`, `--keep-all-days`, `--max-size-mb` | [Retention](#retention). |
+| `--notify-success` | Send a message after good backups too. |
+
+</details>
+
+<details>
+<summary><b>Destinations and notifications</b></summary>
+
+| Command | What it does |
+|---|---|
+| `snapback destination list` | List destinations. |
+| `snapback destination add <name>` | Add or replace one, after testing it: `--bucket`, `--path`, and either `--access-key-id`, `--secret-key-file`, `--region`, `--provider`, `--endpoint`, or `--remote` for an rclone remote. |
+| `snapback destination remove <name>` | Forget one. Its backups stay there. |
+| `snapback notify list` | List channels. |
+| `snapback notify add <name>` | Add one, after a test message: `--type slack`, `discord` or `webhook`, and `--url-file`. |
+| `snapback notify remove <name>` | Remove one. |
+| `snapback test [job]` | Check storage, databases and files. |
+
+</details>
+
+<details>
+<summary><b>This server</b></summary>
+
+| Command | What it does |
+|---|---|
+| `snapback server show` | Show the server's name and ID. |
+| `snapback server init <name>` | Name the server. |
+| `snapback server new-identity [name]` | Start a new backup folder. For a server copied from another one that still runs. |
+| `snapback server keep-identity` | Keep the folder after moving to a new machine. |
+| `snapback server adopt <name-id>` | Continue the backups of a server that is gone. |
+| `snapback schedule apply` | Write the cron entries again. |
+| `snapback logs` | Show the newest log lines; `--lines 200` for more. |
+| `snapback version` | Print the version. |
+
+</details>
+
+<details>
+<summary><b>Settings</b></summary>
+
+| Command | What it does |
+|---|---|
+| `snapback config show` | Print the settings, without secrets. |
+| `snapback config export <file>` | Save them in a file. `--with-secrets` adds passwords and keys, and encrypts the file with a password. |
+| `snapback config import <file>` | Load such a file. |
+| `snapback import-v1` | Take over the settings of v1: `--activate`, `--config FILE`, `--backup-password-file`. See [Upgrading from v1](#upgrading-from-v1). |
+
+</details>
+
+<details>
+<summary><b>Exit codes and scripts</b></summary>
+
+`0` complete, `1` failed, `2` the command was not used correctly, `3` partial backup.
+
+Without a terminal Snapback never waits for an answer. It stops with exit code 2 and names the flag it needs.
+
+</details>
+
+<details>
+<summary><b>Where things are</b></summary>
+
+| | Root | Ordinary user |
+|---|---|---|
+| Settings | `/etc/snapback/config.toml` | `~/.snapback/config.toml` |
+| Passwords and keys | `/etc/snapback/secrets.toml` | `~/.snapback/secrets.toml` |
+| Log | `/var/log/snapback/snapback.log` | `~/.snapback/logs/snapback.log` |
+| Safety copies, history | `/var/lib/snapback` | `~/.snapback/state` |
+
+Schedules are kept in the crontab of the user that runs Snapback.
+
+</details>
+
+## Upgrading from v1
+
+v1 keeps running until you switch, and nothing it stored is deleted. Build v2, and start it by its path, because both
+programs are called `snapback`:
 
 ```bash
-sudo snapback import-v1              # copies the settings and tests them; v1 keeps running
-sudo snapback import-v1 --activate   # after a good test, takes over the schedule
+sudo ./snapback import-v1              # 1. copies the settings into a job called "main" and tests it
+sudo ./snapback import-v1 --activate   # 2. after a good test, takes over v1's cron line
+sudo install snapback /usr/local/bin/  # 3. puts v2 in v1's place
+sudo snapback schedule apply           # 4. points cron at it
 ```
 
-Your v1 ZIP files stay where they are and can still be restored. See [upgrading from v1](docs/upgrade-from-v1.md).
+If a test fails, v1 stays in charge. Your ZIP password becomes the backup password; if you had none, you are asked to save
+a new one. The old settings are kept in `config.conf.v1`.
 
-## Documentation
+> [!WARNING]
+> v1's settings file could be read by every user of the server. If others had access, change the database password, the
+> storage key and the backup password.
 
-| Guide | What is in it |
-|---|---|
-| [Getting started](docs/getting-started.md) | From nothing to a first backup and a first restore |
-| [Commands](docs/commands.md) | Every command and flag |
-| [Restore](docs/restore.md) | New name, overwrite, files, lost server, without Snapback |
-| [Retention](docs/retention.md) | How the rules work together |
-| [Security](docs/security.md) | Passwords, keys, and what is not protected |
-| [Upgrading from v1](docs/upgrade-from-v1.md) | Import, switch over, old ZIP files |
+Old ZIP files are listed with the new backups, and can be restored or deleted:
+
+```bash
+sudo snapback restore main --backup backup_2025-12-04_070152.zip --db shop:shop_old
+sudo snapback prune main --v1 backup_2025-12-04_070152.zip
+```
+
+`backup-db`, `backup-files`, `cleanup` and `cron` still work and print their new name. v1's own `snapback update` cannot
+install v2.
 
 ## Not there yet
 
