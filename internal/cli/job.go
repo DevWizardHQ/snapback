@@ -205,10 +205,8 @@ func (a *app) jobSave(ctx context.Context, name string, f *jobFlags, isNew bool)
 }
 
 func (a *app) saveJob(ctx context.Context, name string, ch change, isNew bool) error {
-	proven := true
 	if ch.prove != nil && !isNew {
-		var err error
-		if proven, err = ch.prove(ctx); err != nil || !proven {
+		if proven, err := ch.prove(ctx); err != nil || !proven {
 			return errors.Join(err, errors.New("the backup password or key was not changed"))
 		}
 	}

@@ -747,3 +747,28 @@ func TestLogRotation(t *testing.T) {
 		t.Error("the log is not private")
 	}
 }
+
+func TestCommandsAreDocumented(t *testing.T) {
+	b, err := os.ReadFile("../../docs/commands.md")
+	must(t, err)
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		if c.Hidden || c.Name() == "help" {
+			return
+		}
+		if !c.HasSubCommands() {
+			if !strings.Contains(string(b), "`"+c.CommandPath()) {
+				t.Errorf("docs/commands.md does not mention %s", c.CommandPath())
+			}
+			c.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
+				if name := strings.TrimSuffix(f.Name, "-stdin"); f.Name != "help" && !strings.Contains(string(b), "--"+name) {
+					t.Errorf("docs/commands.md does not mention --%s of %s", f.Name, c.CommandPath())
+				}
+			})
+		}
+		for _, s := range c.Commands() {
+			walk(s)
+		}
+	}
+	walk((&app{}).root())
+}

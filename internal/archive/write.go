@@ -262,12 +262,12 @@ func (a *adder) addFile(path string, st fs.FileInfo) {
 	}
 	n, readErr, writeErr := copyFile(a.ctx, a.w.tar, f, st.Size())
 	if writeErr != nil {
-		a.w.fail(writeErr)
+		_ = a.w.fail(writeErr)
 		return
 	}
 	if n < st.Size() {
 		if _, err := io.CopyN(a.w.tar, zeros{}, st.Size()-n); err != nil {
-			a.w.fail(err)
+			_ = a.w.fail(err)
 			return
 		}
 	}
@@ -314,9 +314,9 @@ func copyFile(ctx context.Context, w io.Writer, r io.Reader, size int64) (n int6
 }
 
 func (w *Writer) Close() (Sum, error) {
-	w.fail(w.tar.Close())
-	w.fail(w.zstd.Close())
-	w.fail(w.age.Close())
+	_ = w.fail(w.tar.Close())
+	_ = w.fail(w.zstd.Close())
+	_ = w.fail(w.age.Close())
 	w.fail(w.file.Sync())
 	w.fail(w.file.Close())
 	if w.err != nil {

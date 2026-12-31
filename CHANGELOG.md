@@ -6,17 +6,17 @@ All notable changes to Snapback will be documented in this file.
 
 ### What changes we made
 
-- [Bump version to 1.0.2 and update version display formatting in installer](https://github.com/iqbalhasandev/snapback/commit/03756a92bddb3342b5122edc9341864282989495)
+- [Bump version to 1.0.2 and update version display formatting in installer](https://github.com/DevWizardHQ/snapback/commit/03756a92bddb3342b5122edc9341864282989495)
 
-**Full Changelog**: https://github.com/iqbalhasandev/snapback/compare/v1.0.1...v1.0.2
+**Full Changelog**: https://github.com/DevWizardHQ/snapback/compare/v1.0.1...v1.0.2
 
 ## v1.0.1 - 2025-12-06
 
 ### What changes we made
 
-- [Fix: Use single quotes for password fields in config file to prevent shell expansion](https://github.com/iqbalhasandev/snapback/commit/11e0d42002a41fff98b31ec08f33429bad323dec)
+- [Fix: Use single quotes for password fields in config file to prevent shell expansion](https://github.com/DevWizardHQ/snapback/commit/11e0d42002a41fff98b31ec08f33429bad323dec)
 
-**Full Changelog**: https://github.com/iqbalhasandev/snapback/compare/V1.0.0...v1.0.1
+**Full Changelog**: https://github.com/DevWizardHQ/snapback/compare/V1.0.0...v1.0.1
 
 ## [1.0.0] - 2025-12-04
 

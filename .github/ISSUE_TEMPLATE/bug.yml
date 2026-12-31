@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as it should
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Remove passwords, keys, server names and customer data before you paste anything.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: The commands you ran, in order.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output or log lines
+      description: "`snapback logs` shows the newest lines."
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Snapback version
+      description: The output of `snapback version`.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      placeholder: Ubuntu 24.04, macOS 26
+    validations:
+      required: true
+  - type: input
+    id: tools
+    attributes:
+      label: Database and storage
+      placeholder: MySQL 8.4, Cloudflare R2, rclone 1.71

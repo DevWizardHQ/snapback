@@ -1,8 +1,14 @@
-name: "Update Changelog"
+name: Update Changelog
 
+# A release made by the Release workflow starts no "release" event, so that workflow calls this one.
 on:
   release:
     types: [released]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
 
 permissions:
   contents: write
@@ -11,22 +17,44 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-
+    concurrency:
+      group: changelog
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: main
 
-      - name: Update Changelog
+      - name: Read the release notes
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if grep -qF "## $TAG -" CHANGELOG.md; then
+            echo "$TAG is already in the changelog"
+            exit 0
+          fi
+          end="end-$(openssl rand -hex 16)"
+          {
+            echo "date=$(gh release view "$TAG" --json publishedAt --jq '.publishedAt[:10]')"
+            echo "notes<<$end"
+            gh release view "$TAG" --json body --jq .body
+            echo "$end"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Update the changelog
+        if: steps.release.outputs.date
         uses: stefanzweifel/changelog-updater-action@v1
         with:
-          latest-version: ${{ github.event.release.name }}
-          release-notes: ${{ github.event.release.body }}
+          latest-version: ${{ env.TAG }}
+          release-date: ${{ steps.release.outputs.date }}
+          release-notes: ${{ steps.release.outputs.notes }}
 
-      - name: Commit updated CHANGELOG
+      - name: Commit the changelog
+        if: steps.release.outputs.date
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
           branch: main
-          commit_message: Update CHANGELOG
+          commit_message: "docs: update CHANGELOG for ${{ env.TAG }}"
           file_pattern: CHANGELOG.md
