@@ -13,6 +13,7 @@ import (
 
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/crypt"
+	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/state"
 )
 
@@ -101,11 +102,11 @@ func (a *app) jobCmd() *cobra.Command {
 	key.add(enable)
 	disable := &cobra.Command{Use: "disable <name>", Short: "Stop a job from running", Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			if err := a.changeJob(args[0], func(j *config.Job) error { j.Enabled = false; return nil }); err != nil {
-				return err
+			err := a.m.DisableJob(c.Context(), args[0])
+			if manage.Saved(err) {
+				a.say("Job %s is disabled", args[0])
 			}
-			a.say("Job %s is disabled", args[0])
-			return a.applySchedule(c.Context())
+			return err
 		}}
 	c.AddCommand(addCmd, editCmd, remove, enable, disable)
 	return c
@@ -113,20 +114,6 @@ func (a *app) jobCmd() *cobra.Command {
 
 func missingJob(name string) error {
 	return fmt.Errorf("job %q does not exist; see: snapback job list", name)
-}
-
-func (a *app) changeJob(name string, f func(*config.Job) error) error {
-	return a.eng.Store.Update(func(c *config.Config, _ *config.Secrets) error {
-		j, ok := c.Jobs[name]
-		if !ok {
-			return missingJob(name)
-		}
-		if err := f(&j); err != nil {
-			return err
-		}
-		c.Jobs[name] = j
-		return nil
-	})
 }
 
 func (a *app) jobList() error {
@@ -140,7 +127,7 @@ func (a *app) jobList() error {
 	}
 	w := tabwriter.NewWriter(a.out, 2, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "JOB\tSTATE\tSCHEDULE\tLAST RUN\tDESTINATION\tENCRYPTION")
-	for _, name := range sorted(c.Jobs) {
+	for _, name := range manage.Sorted(c.Jobs) {
 		j := c.Jobs[name]
 		status, plan, last := "enabled", j.Schedule, "never"
 		if !j.Enabled {
@@ -157,13 +144,10 @@ func (a *app) jobList() error {
 	return w.Flush()
 }
 
-// change is everything a job command wants to save, collected before anything is written.
+// change is what a job command wants to save, and how the person proves that a new secret is safe.
 type change struct {
-	job        config.Job
-	dbPassword map[string]string
-	password   string
-	saved      bool // the person brought the password or key themselves
-	prove      func(ctx context.Context) (bool, error)
+	manage.JobChange
+	prove func(ctx context.Context) (string, error)
 }
 
 func (a *app) jobSave(ctx context.Context, name string, f *jobFlags, isNew bool) error {
@@ -183,12 +167,12 @@ func (a *app) jobSave(ctx context.Context, name string, f *jobFlags, isNew bool)
 	case isNew:
 		old = config.Job{Enabled: true, Retention: config.DefaultRetention()}
 	}
-	ch := change{job: old, dbPassword: map[string]string{}}
-	ch.job.Sources = slices.Clone(old.Sources)
-	if err := f.applySources(&ch.job); err != nil {
+	ch := change{JobChange: manage.JobChange{Job: old, DBPasswords: map[string]string{}}}
+	ch.Job.Sources = slices.Clone(old.Sources)
+	if err := f.applySources(&ch.Job); err != nil {
 		return err
 	}
-	if err := f.applyRest(a, c, &ch.job); err != nil {
+	if err := f.applyRest(a, c, &ch.Job); err != nil {
 		return err
 	}
 	if err := a.sourcePassword(ctx, name, f, &ch, sec); err != nil {
@@ -198,7 +182,7 @@ func (a *app) jobSave(ctx context.Context, name string, f *jobFlags, isNew bool)
 		return err
 	}
 	check := c
-	check.Jobs = map[string]config.Job{name: ch.job}
+	check.Jobs = map[string]config.Job{name: ch.Job}
 	if err := check.Validate(); err != nil {
 		return err
 	}
@@ -207,69 +191,31 @@ func (a *app) jobSave(ctx context.Context, name string, f *jobFlags, isNew bool)
 
 func (a *app) saveJob(ctx context.Context, name string, ch change, isNew bool) error {
 	if ch.prove != nil && !isNew {
-		if proven, err := ch.prove(ctx); err != nil || !proven {
+		if _, err := ch.prove(ctx); err != nil {
 			return errors.Join(err, errors.New("the backup password or key was not changed"))
 		}
+		ch.Job.Encryption.Saved = true
 	}
-	if ch.prove != nil && isNew {
-		ch.job.Enabled = false
-	} else if ch.prove != nil || ch.saved {
-		ch.job.Encryption.Saved = true
-	}
-	write := func() error {
-		return a.eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
-			if c.Jobs == nil {
-				c.Jobs = map[string]config.Job{}
-			}
-			c.Jobs[name] = ch.job
-			put(&s.Databases, ch.dbPassword)
-			for key := range s.Databases {
-				job, source, _ := strings.Cut(key, "/")
-				if job == name && !slices.ContainsFunc(ch.job.Sources, func(s config.Source) bool { return s.Name == source }) {
-					delete(s.Databases, key)
-				}
-			}
-			if ch.password != "" {
-				s.AddPassword(name, ch.password)
-			}
-			return nil
-		})
-	}
-	if err := write(); err != nil {
-		return err
-	}
-	if ch.prove != nil && isNew {
-		ok, err := ch.prove(ctx)
-		if !ok {
+	ch.Unproven = ch.prove != nil && isNew
+	err := a.m.SaveJob(ctx, name, ch.JobChange, isNew)
+	if err == nil && ch.Unproven {
+		proof, perr := ch.prove(ctx)
+		if perr != nil {
 			a.warn("job %s is saved but disabled, because the password or key was not typed back; finish with: snapback job enable %s", name, name)
-			if err != nil {
-				return err
+			if errors.Is(perr, manage.ErrNotProven) {
+				return errReported
 			}
-			return errReported
+			return perr
 		}
-		if err := a.changeJob(name, func(j *config.Job) error { j.Enabled, j.Encryption.Saved = true, true; return nil }); err != nil {
-			return err
-		}
+		err = a.m.EnableJob(ctx, name, proof)
 	}
-	a.say("Job %s is saved", name)
-	if err := a.applySchedule(ctx); err != nil {
-		return err
+	if manage.Saved(err) {
+		a.say("Job %s is saved", name)
 	}
-	if isNew {
-		if !a.runChecks(ctx, name, false) {
-			a.warn("the job is saved, but some checks failed")
-		}
+	if err == nil && isNew && !a.runChecks(ctx, name, false) {
+		a.warn("the job is saved, but some checks failed")
 	}
-	return nil
-}
-
-func put[V any](m *map[string]V, add map[string]V) {
-	if *m == nil {
-		*m = map[string]V{}
-	}
-	for k, v := range add {
-		(*m)[k] = v
-	}
+	return err
 }
 
 var (
@@ -392,19 +338,19 @@ func (a *app) sourcePassword(ctx context.Context, job string, f *jobFlags, ch *c
 	key := job + "/" + f.dbSource
 	_, saved := sec.Databases[key]
 	if f.noPassword {
-		ch.dbPassword[key] = ""
+		ch.DBPasswords[f.dbSource] = ""
 		return nil
 	}
 	if saved && !f.password.given() {
 		return nil
 	}
 	text, err := f.password.get(ctx, a)
-	ch.dbPassword[key] = text
+	ch.DBPasswords[f.dbSource] = text
 	return err
 }
 
 func (a *app) encryption(ctx context.Context, f *jobFlags, ch *change, isNew bool) error {
-	e := &ch.job.Encryption
+	e := &ch.Job.Encryption
 	mode := f.mode
 	if f.publicKey != "" {
 		if f.changed("encryption") && mode != "key" {
@@ -429,7 +375,7 @@ func (a *app) encryption(ctx context.Context, f *jobFlags, ch *change, isNew boo
 	}
 	*e = config.Encryption{Mode: mode, Recipient: f.publicKey}
 	if f.publicKey != "" {
-		ch.saved = true
+		e.Saved = true
 		return crypt.ValidRecipient(f.publicKey)
 	}
 	if f.backupPassword.given() {
@@ -437,7 +383,7 @@ func (a *app) encryption(ctx context.Context, f *jobFlags, ch *change, isNew boo
 		if err == nil && text == "" {
 			err = errors.New("the backup password is empty")
 		}
-		ch.password, ch.saved = text, true
+		ch.BackupPassword, e.Saved = text, true
 		return err
 	}
 	if !a.tty {
@@ -449,10 +395,10 @@ func (a *app) encryption(ctx context.Context, f *jobFlags, ch *change, isNew boo
 			return err
 		}
 		e.Recipient = public
-		ch.prove = func(ctx context.Context) (bool, error) {
+		ch.prove = func(ctx context.Context) (string, error) {
 			a.show("Private key of this job:", private, "Save it now, away from this server. It is not kept here and cannot be shown again.\n"+
 				"Without it nobody can ever open these backups.")
-			return a.prove(ctx, "Paste the private key back from where you saved it", wrongKey(public))
+			return a.prove(ctx, "Paste the private key back from where you saved it", func(got string) string { return manage.WrongKey(public, got) })
 		}
 		return nil
 	}
@@ -464,57 +410,52 @@ func (a *app) newPassword(ch *change) error {
 	if err != nil {
 		return err
 	}
-	ch.password = text
-	ch.prove = func(ctx context.Context) (bool, error) {
+	ch.BackupPassword = text
+	ch.prove = func(ctx context.Context) (string, error) {
 		a.show("Backup password of this job:", text, "Save it now, away from this server. If the server is lost, you need it to open the backups.")
-		return a.prove(ctx, "Type the password back from where you saved it", wrongPassword(text))
+		return a.prove(ctx, "Type the password back from where you saved it", func(got string) string { return manage.WrongPassword(text, got) })
 	}
 	return nil
 }
 
 func (a *app) jobEnable(ctx context.Context, name string, password, key *secretFlags) error {
-	c, sec, err := a.settings()
+	c, _, err := a.settings()
 	if err != nil {
 		return err
 	}
-	j, ok := c.Jobs[name]
-	if !ok {
-		return missingJob(name)
-	}
-	if !j.Encryption.Saved {
-		proof, prompt, wrong := key, "Paste the private key back from where you saved it", wrongKey(j.Encryption.Recipient)
-		if j.Encryption.Mode == "password" {
-			if len(sec.Passwords[name]) == 0 {
-				return fmt.Errorf("job %s has no backup password; set one with: snapback job edit %s --new-password", name, name)
-			}
-			proof, prompt, wrong = password, "Type the password back from where you saved it", wrongPassword(sec.Passwords[name][0])
+	text := ""
+	if e := c.Jobs[name].Encryption; !e.Saved {
+		wrong, err := a.m.Wrong(name)
+		if err != nil {
+			return err
 		}
-		if proof.given() {
-			text, err := proof.read(a)
-			if err != nil {
-				return err
-			}
-			if problem := wrong(text); problem != "" {
-				return errors.New(problem)
-			}
-		} else {
-			if !a.tty {
-				return usage("prove that the %s is saved with --%s-file", proof.what, proof.name)
-			}
-			ok, err := a.prove(ctx, prompt, wrong)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return fmt.Errorf("job %s stays disabled", name)
-			}
+		proof, prompt := key, "Paste the private key back from where you saved it"
+		if e.Mode == "password" {
+			proof, prompt = password, "Type the password back from where you saved it"
+		}
+		switch {
+		case proof.given():
+			text, err = proof.read(a)
+		case !a.tty:
+			return usage("prove that the %s is saved with --%s-file", proof.what, proof.name)
+		default:
+			text, err = a.prove(ctx, prompt, wrong)
+		}
+		if errors.Is(err, manage.ErrNotProven) {
+			err = fmt.Errorf("job %s stays disabled", name)
+		}
+		if err == nil && wrong(text) != "" {
+			err = errors.New(wrong(text))
+		}
+		if err != nil {
+			return err
 		}
 	}
-	if err := a.changeJob(name, func(j *config.Job) error { j.Enabled, j.Encryption.Saved = true, true; return nil }); err != nil {
-		return err
+	err = a.m.EnableJob(ctx, name, text)
+	if manage.Saved(err) {
+		a.say("Job %s is enabled", name)
 	}
-	a.say("Job %s is enabled", name)
-	return a.applySchedule(ctx)
+	return err
 }
 
 func (a *app) jobRemove(ctx context.Context, name string, yes bool) error {
@@ -528,20 +469,11 @@ func (a *app) jobRemove(ctx context.Context, name string, yes bool) error {
 	if err := a.confirm(ctx, yes, fmt.Sprintf("Remove job %s? Its backups stay in storage.", name)); err != nil {
 		return err
 	}
-	err = a.eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
-		delete(c.Jobs, name)
-		for key := range s.Databases {
-			if strings.HasPrefix(key, name+"/") {
-				delete(s.Databases, key)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
+	err = a.m.RemoveJob(ctx, name)
+	if manage.Saved(err) {
+		a.say("Job %s is removed. Its backups stay in storage, and its backup password stays in the secrets file", name)
 	}
-	a.say("Job %s is removed. Its backups stay in storage, and its backup password stays in the secrets file", name)
-	return a.applySchedule(ctx)
+	return err
 }
 
 func (a *app) runChecks(ctx context.Context, job string, always bool) bool {
@@ -552,7 +484,7 @@ func (a *app) runChecks(ctx context.Context, job string, always bool) bool {
 		if c.Err != nil {
 			good = false
 			fmt.Fprintf(a.errOut, "✗ %s: %s\n", c.Name, a.eng.Redactor.String(c.Err.Error()))
-			a.log.write(fmt.Sprintf("check failed: %s: %v", c.Name, a.eng.Redactor.String(c.Err.Error())))
+			a.m.Log.Write(fmt.Sprintf("check failed: %s: %v", c.Name, a.eng.Redactor.String(c.Err.Error())))
 		} else if always {
 			fmt.Fprintf(a.out, "✓ %s\n", c.Name)
 		}

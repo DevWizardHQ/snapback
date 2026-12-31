@@ -1,24 +1,17 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"regexp"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/DevWizardHQ/snapback/internal/config"
-	"github.com/DevWizardHQ/snapback/internal/crypt"
 	"github.com/DevWizardHQ/snapback/internal/engine"
-	"github.com/DevWizardHQ/snapback/internal/notify"
+	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/storage"
 	"github.com/DevWizardHQ/snapback/internal/v1"
 )
@@ -56,7 +49,7 @@ func (a *app) destinationCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		for _, name := range sorted(c.Destinations) {
+		for _, name := range manage.Sorted(c.Destinations) {
 			d := c.Destinations[name]
 			from := "S3 " + d.Endpoint
 			if d.Type == "rclone" {
@@ -73,19 +66,7 @@ func (a *app) destinationCmd() *cobra.Command {
 		if err := a.confirm(c.Context(), removeYes, "Forget destination "+args[0]+"? Its backups stay there."); err != nil {
 			return err
 		}
-		return a.eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
-			if _, ok := c.Destinations[args[0]]; !ok {
-				return fmt.Errorf("destination %q does not exist", args[0])
-			}
-			for _, job := range sorted(c.Jobs) {
-				if slices.Contains(c.Jobs[job].Destinations, args[0]) {
-					return fmt.Errorf("destination %s is used by job %s", args[0], job)
-				}
-			}
-			delete(c.Destinations, args[0])
-			delete(s.S3, args[0])
-			return nil
-		})
+		return a.m.RemoveDestination(args[0])
 	}
 	return group("destination", "Manage where backups go", list, add, remove)
 }
@@ -123,24 +104,7 @@ func (a *app) destinationAdd(ctx context.Context, name string, d config.Destinat
 			return err
 		}
 	}
-	var store storage.Store
-	if store, err = a.eng.OpenStorage(d, keys); err == nil {
-		err = store.Check(ctx)
-	}
-	if err != nil {
-		return fmt.Errorf("the destination does not work and was not saved: %w", err)
-	}
-	err = a.eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
-		if c.Destinations == nil {
-			c.Destinations = map[string]config.Destination{}
-		}
-		c.Destinations[name] = d
-		delete(s.S3, name)
-		if d.Type == "s3" {
-			put(&s.S3, map[string]config.S3Keys{name: keys})
-		}
-		return nil
-	})
+	err = a.m.SaveDestination(ctx, name, d, keys)
 	if err == nil {
 		a.say("Destination %s works and is saved", name)
 	}
@@ -162,19 +126,7 @@ func (a *app) notifyCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		cfg, _, err := a.settings()
-		if err != nil && !errors.Is(err, config.ErrNoConfig) {
-			return err
-		}
-		test := notify.Event{Server: cfg.Server.Name, Job: "test", Result: "test", Message: "notifications work", Time: time.Now()}
-		if err := notify.Send(c.Context(), []config.Channel{ch}, map[string]string{ch.Name: text}, test); err != nil {
-			return fmt.Errorf("the test message failed, so nothing was saved: %w", err)
-		}
-		err = a.eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
-			c.Notify = append(slices.DeleteFunc(c.Notify, func(o config.Channel) bool { return o.Name == ch.Name }), ch)
-			put(&s.Webhooks, map[string]string{ch.Name: text})
-			return nil
-		})
+		err = a.m.SaveChannel(c.Context(), ch, text)
 		if err == nil {
 			a.say("Notification %s is saved; a test message was sent", ch.Name)
 		}
@@ -188,29 +140,16 @@ func (a *app) notifyCmd() *cobra.Command {
 		return err
 	}}
 	remove := &cobra.Command{Use: "remove <name>", Short: "Remove a channel", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
-		return a.eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
-			n := len(c.Notify)
-			c.Notify = slices.DeleteFunc(c.Notify, func(o config.Channel) bool { return o.Name == args[0] })
-			if len(c.Notify) == n {
-				return fmt.Errorf("notification %q does not exist", args[0])
-			}
-			delete(s.Webhooks, args[0])
-			return nil
-		})
+		return a.m.RemoveChannel(args[0])
 	}}
 	return group("notify", "Manage notifications", list, add, remove)
 }
 
 func (a *app) serverCmd() *cobra.Command {
 	change := func(done string, f func(*config.Config) error) error {
-		var server config.Server
-		err := a.eng.Store.Update(func(c *config.Config, _ *config.Secrets) error {
-			err := f(c)
-			server = c.Server
-			return err
-		})
+		folder, err := a.m.SetServer(f)
 		if err == nil {
-			a.say(done, storage.ServerDir(server))
+			a.say(done, folder)
 		}
 		return err
 	}
@@ -257,12 +196,6 @@ func (a *app) serverCmd() *cobra.Command {
 	return group("server", "Manage this server's identity", show, initCmd, fresh, keep, adopt)
 }
 
-// bundle is an exported settings file.
-type bundle struct {
-	config.Config
-	Secrets *config.Secrets `toml:"secrets,omitempty"`
-}
-
 func (a *app) configCmd() *cobra.Command {
 	show := &cobra.Command{Use: "show", Short: "Print the settings, without secrets", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
 		c, _, err := a.settings()
@@ -292,44 +225,23 @@ func (a *app) configCmd() *cobra.Command {
 }
 
 func (a *app) configExport(ctx context.Context, file string, withSecrets bool, password *secretFlags) error {
-	c, s, err := a.settings()
-	if err != nil {
+	if _, _, err := a.settings(); err != nil {
 		return err
 	}
 	if exists(file) {
 		return fmt.Errorf("%s exists; choose another name", file)
 	}
-	out := bundle{Config: c}
+	pw := ""
 	if withSecrets {
-		out.Secrets = &s
+		var err error
+		if pw, err = password.get(ctx, a); err != nil {
+			return err
+		}
+		if pw == "" {
+			return errors.New("the password for the file is empty")
+		}
 	}
-	text, err := toml.Marshal(out)
-	if err != nil {
-		return err
-	}
-	if withSecrets {
-		pw, err := password.get(ctx, a)
-		if err != nil {
-			return err
-		}
-		lock, err := crypt.PasswordLocker(pw)
-		if err != nil {
-			return err
-		}
-		var b bytes.Buffer
-		w, err := lock.Wrap(&b)
-		if err != nil {
-			return err
-		}
-		if _, err = w.Write(text); err == nil {
-			err = w.Close()
-		}
-		if err != nil {
-			return err
-		}
-		text = b.Bytes()
-	}
-	if err := config.WriteFile(file, text); err != nil {
+	if err := a.m.Export(file, pw); err != nil {
 		return err
 	}
 	a.say("Saved the settings in %s", file)
@@ -337,35 +249,15 @@ func (a *app) configExport(ctx context.Context, file string, withSecrets bool, p
 }
 
 func (a *app) configImport(ctx context.Context, file string, password *secretFlags, yes bool) error {
-	text, err := os.ReadFile(file)
+	in, err := a.m.ReadExport(file, "")
+	if errors.Is(err, manage.ErrLocked) {
+		pw, perr := password.get(ctx, a)
+		if perr != nil {
+			return perr
+		}
+		in, err = a.m.ReadExport(file, pw)
+	}
 	if err != nil {
-		return err
-	}
-	if bytes.HasPrefix(text, []byte("age-encryption.org/")) {
-		pw, err := password.get(ctx, a)
-		if err != nil {
-			return err
-		}
-		o, err := crypt.PasswordOpener(pw)
-		if err != nil {
-			return err
-		}
-		r, err := o.Open(bytes.NewReader(text))
-		if err != nil {
-			return err
-		}
-		if text, err = io.ReadAll(r); err != nil {
-			return err
-		}
-	}
-	var in bundle
-	if err := toml.NewDecoder(bytes.NewReader(text)).DisallowUnknownFields().Decode(&in); err != nil {
-		return fmt.Errorf("%s is not a Snapback settings file", file)
-	}
-	if in.Version > config.CurrentVersion {
-		return fmt.Errorf("%s was written by a newer Snapback", file)
-	}
-	if err := in.Config.Validate(); err != nil {
 		return err
 	}
 	if _, _, err := a.settings(); err == nil {
@@ -375,33 +267,14 @@ func (a *app) configImport(ctx context.Context, file string, password *secretFla
 	} else if !errors.Is(err, config.ErrNoConfig) {
 		return err
 	}
-	err = a.eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
-		*c = in.Config
-		if in.Secrets != nil {
-			s.Replace(*in.Secrets)
+	err = a.m.Load(ctx, in)
+	if manage.Saved(err) {
+		a.say("Loaded the settings from %s", file)
+		if in.Secrets == nil {
+			a.warn("the file has no passwords or keys; check with: snapback test")
 		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
-	a.say("Loaded the settings from %s", file)
-	if in.Secrets == nil {
-		a.warn("the file has no passwords or keys; check with: snapback test")
-	}
-	return a.applySchedule(ctx)
-}
-
-var notName = regexp.MustCompile(`[^a-z0-9]+`)
-
-func hostName() string {
-	h, _ := os.Hostname()
-	h, _, _ = strings.Cut(strings.ToLower(h), ".")
-	h = strings.Trim(notName.ReplaceAllString(h, "-"), "-")
-	if !config.ValidName(h) {
-		return "server"
-	}
-	return h
+	return err
 }
 
 func (a *app) importV1Cmd() *cobra.Command {
@@ -417,61 +290,32 @@ func (a *app) importV1Cmd() *cobra.Command {
 }
 
 func (a *app) importV1(ctx context.Context, file string, activate bool, password *secretFlags) error {
-	c, _, err := a.settings()
-	if err != nil && !errors.Is(err, config.ErrNoConfig) {
-		return err
-	}
-	j, imported := c.Jobs[v1.JobName]
-	switch {
-	case imported && (j.Enabled || j.V1Prefix == ""):
-		return fmt.Errorf("job %s exists already, so v1 was not imported", v1.JobName)
-	case imported && !activate:
-		return fmt.Errorf("v1 is already imported as job %s; go on with: snapback import-v1 --activate", v1.JobName)
-	}
-	found, err := v1.Detect(ctx, a.eng.Paths, a.eng.Runner)
+	in, err := a.m.FindV1(ctx, file)
 	if err != nil {
 		return err
 	}
-	if found == nil {
-		if file == "" {
-			return fmt.Errorf("no Snapback v1 settings found in %s; name the file with --config", a.eng.Paths.ConfigDir)
+	if in == nil {
+		return fmt.Errorf("no Snapback v1 settings found in %s; name the file with --config", a.eng.Paths.ConfigDir)
+	}
+	if in.Taken {
+		if !activate {
+			return fmt.Errorf("v1 is already imported as job %s; go on with: snapback import-v1 --activate", v1.JobName)
 		}
-		found = &v1.Found{}
+		return a.takeOver(ctx, in.Found, activate)
 	}
-	if file != "" {
-		found.ConfigPath = file
-	}
-	if imported {
-		return a.takeOver(ctx, *found, activate)
-	}
-	in, err := v1.Import(ctx, found.ConfigPath, a.eng.Runner)
-	if err != nil {
-		return err
-	}
-	a.eng.Redactor.Add(in.Secrets.All()...)
-	ch := change{job: in.Job}
-	if found.Schedule != "" {
-		if _, err := config.ParseSchedule(found.Schedule); err != nil {
-			a.warn("the v1 schedule %q was left out", found.Schedule)
-		} else {
-			ch.job.Schedule = found.Schedule
-		}
-	}
-	if in.NeedsPassword {
-		if err := a.v1Password(ctx, &ch, password); err != nil {
+	text := ""
+	if in.Imported.NeedsPassword {
+		if text, err = a.v1Password(ctx, password); err != nil {
 			return err
 		}
-	} else {
-		ch.password = in.Secrets.Passwords[v1.JobName][0]
 	}
-	ch.job.Encryption.Saved = true
-	if err := a.saveV1(in, ch); err != nil {
+	if err := a.m.SaveV1(ctx, in, text); err != nil {
 		return err
 	}
-	for _, w := range in.Warnings {
+	for _, w := range in.Imported.Warnings {
 		a.warn("%s", w)
 	}
-	return a.takeOver(ctx, *found, activate)
+	return a.takeOver(ctx, in.Found, activate)
 }
 
 func (a *app) takeOver(ctx context.Context, found v1.Found, activate bool) error {
@@ -482,85 +326,35 @@ func (a *app) takeOver(ctx context.Context, found v1.Found, activate bool) error
 		a.say("The v1 settings are imported as job %s. v1 stays in charge until you run: snapback import-v1 --activate", v1.JobName)
 		return nil
 	}
-	return a.activateV1(ctx, found)
+	old, err := a.m.ActivateV1(ctx, found)
+	if err != nil {
+		return err
+	}
+	a.say("Job %s has taken over from v1. The old settings are kept in %s", v1.JobName, old)
+	if c, _, err := a.settings(); err == nil && c.Jobs[v1.JobName].Schedule == "" {
+		a.warn("v1 had no cron line, so the job has no schedule; set one with: snapback job edit %s --schedule \"0 2 * * *\"", v1.JobName)
+	}
+	return nil
 }
 
-func (a *app) v1Password(ctx context.Context, ch *change, password *secretFlags) error {
+func (a *app) v1Password(ctx context.Context, password *secretFlags) (string, error) {
 	if password.given() {
 		text, err := password.read(a)
 		if err == nil && text == "" {
 			err = errors.New("the backup password is empty")
 		}
-		ch.password = text
-		return err
+		return text, err
 	}
 	if !a.tty {
-		return usage("v1 had no ZIP password and v2 needs a backup password; use --backup-password-file. v1 stays in charge")
+		return "", usage("v1 had no ZIP password and v2 needs a backup password; use --backup-password-file. v1 stays in charge")
 	}
-	if err := a.newPassword(ch); err != nil {
-		return err
+	ch := change{}
+	if err := a.newPassword(&ch); err != nil {
+		return "", err
 	}
-	ok, err := ch.prove(ctx)
-	if err == nil && !ok {
+	proof, err := ch.prove(ctx)
+	if errors.Is(err, manage.ErrNotProven) {
 		err = errors.New("nothing was imported; v1 stays in charge")
 	}
-	return err
-}
-
-func (a *app) saveV1(in v1.Imported, ch change) error {
-	return a.eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
-		if c.Server.Name == "" {
-			if err := engine.SetupIdentity(c, hostName()); err != nil {
-				return err
-			}
-		}
-		put(&c.Destinations, map[string]config.Destination{v1.DestinationName: in.Destination})
-		put(&c.Jobs, map[string]config.Job{v1.JobName: ch.job})
-		put(&s.Databases, in.Secrets.Databases)
-		s.AddPassword(v1.JobName, ch.password)
-		put(&s.V1Zip, in.Secrets.V1Zip)
-		put(&s.Webhooks, in.Secrets.Webhooks)
-		if in.Channel.Name != "" {
-			c.Notify = append(slices.DeleteFunc(c.Notify, func(o config.Channel) bool { return o.Name == in.Channel.Name }), in.Channel)
-		}
-		return nil
-	})
-}
-
-func (a *app) activateV1(ctx context.Context, f v1.Found) error {
-	c, _, err := a.settings()
-	if err != nil {
-		return err
-	}
-	j := c.Jobs[v1.JobName]
-	if !j.Encryption.Saved {
-		return fmt.Errorf("nobody has proved yet that the backup password is saved; make one with: snapback job edit %s --encryption password", v1.JobName)
-	}
-	if f.CronLine != "" && j.Schedule == "" {
-		return fmt.Errorf("v1 runs on a schedule, but job %s has none; set it with: snapback job edit %s --schedule \"0 2 * * *\". v1 stays in charge", v1.JobName, v1.JobName)
-	}
-	enable := func(on bool) error {
-		return a.changeJob(v1.JobName, func(j *config.Job) error { j.Enabled = on; return nil })
-	}
-	if err := enable(true); err != nil {
-		return err
-	}
-	if err := a.applySchedule(ctx); err != nil {
-		return errors.Join(err, enable(false), errors.New("v1 stays in charge"))
-	}
-	if err := v1.RemoveCronLine(ctx, f, a.eng.Runner); err != nil {
-		return fmt.Errorf("the new job is active, but the v1 line is still in the crontab; remove it with: crontab -e: %w", err)
-	}
-	old := f.ConfigPath + ".v1"
-	if err := os.Chmod(f.ConfigPath, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(f.ConfigPath, old); err != nil {
-		return err
-	}
-	a.say("Job %s has taken over from v1. The old settings are kept in %s", v1.JobName, old)
-	if j.Schedule == "" {
-		a.warn("v1 had no cron line, so the job has no schedule; set one with: snapback job edit %s --schedule \"0 2 * * *\"", v1.JobName)
-	}
-	return nil
+	return proof, err
 }

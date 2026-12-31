@@ -3,12 +3,12 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/DevWizardHQ/snapback/internal/engine"
+	"github.com/DevWizardHQ/snapback/internal/manage"
 )
 
 func (a *app) testCmd() *cobra.Command {
@@ -18,7 +18,7 @@ func (a *app) testCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if args = sorted(cfg.Jobs); len(args) == 0 {
+			if args = manage.Sorted(cfg.Jobs); len(args) == 0 {
 				return errors.New("there is no job yet; make one with: snapback job add")
 			}
 		}
@@ -37,7 +37,7 @@ func (a *app) testCmd() *cobra.Command {
 func (a *app) scheduleCmd() *cobra.Command {
 	return group("schedule", "Manage the cron entries", &cobra.Command{Use: "apply", Short: "Write the cron entries again", Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			err := a.applySchedule(c.Context())
+			err := a.m.ApplySchedule(c.Context())
 			if err == nil {
 				a.say("The schedule is active")
 			}
@@ -48,16 +48,14 @@ func (a *app) scheduleCmd() *cobra.Command {
 func (a *app) logsCmd() *cobra.Command {
 	var n int
 	c := &cobra.Command{Use: "logs", Short: "Show the newest log lines", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
-		b, err := os.ReadFile(a.log.path)
-		if errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintln(a.out, "The log is empty.")
-			return nil
-		}
+		lines, err := a.m.Log.Tail(n)
 		if err != nil {
 			return err
 		}
-		lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-		fmt.Fprintln(a.out, strings.Join(lines[max(0, len(lines)-n):], "\n"))
+		if len(lines) == 0 {
+			lines = []string{"The log is empty."}
+		}
+		fmt.Fprintln(a.out, strings.Join(lines, "\n"))
 		return nil
 	}}
 	c.Flags().IntVarP(&n, "lines", "n", 50, "how many lines")

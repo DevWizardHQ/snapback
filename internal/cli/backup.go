@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/DevWizardHQ/snapback/internal/engine"
+	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/manifest"
 	"github.com/DevWizardHQ/snapback/internal/retention"
 	"github.com/DevWizardHQ/snapback/internal/storage"
@@ -44,7 +45,7 @@ func (a *app) backupCmd() *cobra.Command {
 			return err
 		}
 		var failed, partial []string
-		for _, name := range sorted(cfg.Jobs) {
+		for _, name := range manage.Sorted(cfg.Jobs) {
 			if !cfg.Jobs[name].Enabled {
 				continue
 			}
@@ -103,7 +104,7 @@ func (a *app) onlyDestination(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	names := sorted(c.Destinations)
+	names := manage.Sorted(c.Destinations)
 	switch {
 	case name != "" && slices.Contains(names, name):
 		return name, nil
@@ -175,7 +176,7 @@ func (a *app) places(ctx context.Context, args []string, l locationFlags, everyw
 		}
 		names := args
 		if len(names) == 0 {
-			names = sorted(c.Jobs)
+			names = manage.Sorted(c.Jobs)
 		}
 		if len(names) == 0 {
 			return nil, errors.New("there is no job yet; to look for other servers use --all-servers")

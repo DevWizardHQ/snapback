@@ -4,23 +4,19 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"maps"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/DevWizardHQ/snapback/internal/crypt"
+	"github.com/DevWizardHQ/snapback/internal/manage"
 )
 
 var isTerminal = func(in io.Reader) bool {
 	f, ok := in.(*os.File)
 	return ok && term.IsTerminal(int(f.Fd()))
 }
-
-func sorted[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
 
 func (a *app) ask(ctx context.Context, prompt string, hidden bool) (string, error) {
 	fmt.Fprint(a.errOut, prompt+": ")
@@ -139,38 +135,18 @@ func (a *app) show(title, secret, advice string) {
 
 const proofTries = 3
 
-func (a *app) prove(ctx context.Context, prompt string, wrong func(string) string) (bool, error) {
+func (a *app) prove(ctx context.Context, prompt string, wrong func(string) string) (proof string, err error) {
 	for range proofTries {
 		text, err := a.ask(ctx, prompt, true)
 		if err != nil {
-			return false, err
+			return "", err
 		}
-		problem := wrong(strings.TrimSpace(text))
+		text = strings.TrimSpace(text)
+		problem := wrong(text)
 		if problem == "" {
-			return true, nil
+			return text, nil
 		}
 		fmt.Fprintln(a.errOut, problem)
 	}
-	return false, nil
-}
-
-func wrongPassword(want string) func(string) string {
-	return func(got string) string {
-		if got == want {
-			return ""
-		}
-		return "That is not the password."
-	}
-}
-
-func wrongKey(public string) func(string) string {
-	return func(got string) string {
-		switch {
-		case crypt.Matches(got, public):
-			return ""
-		case strings.HasPrefix(got, "age1"):
-			return "That is the public key. The private key starts with AGE-SECRET-KEY-."
-		}
-		return "That is not the private key of this job."
-	}
+	return "", manage.ErrNotProven
 }

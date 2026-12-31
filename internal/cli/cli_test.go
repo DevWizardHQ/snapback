@@ -5,10 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -18,184 +16,27 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/DevWizardHQ/snapback/internal/archive"
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/crypt"
-	"github.com/DevWizardHQ/snapback/internal/dbdump"
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/paths"
-	"github.com/DevWizardHQ/snapback/internal/runner"
-	"github.com/DevWizardHQ/snapback/internal/storage"
+	"github.com/DevWizardHQ/snapback/internal/testkit"
 )
 
-func must(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-// dirStore keeps a destination in a local folder.
-type dirStore struct {
-	root string
-	fail *error
-}
-
-func (d dirStore) at(name string) string       { return filepath.Join(d.root, filepath.FromSlash(name)) }
-func (d dirStore) Check(context.Context) error { return *d.fail }
-func (d dirStore) Dirs(_ context.Context, dir string) ([]string, error) {
-	entries, _ := os.ReadDir(d.at(dir))
-	var out []string
-	for _, e := range entries {
-		if e.IsDir() {
-			out = append(out, e.Name())
-		}
-	}
-	return out, nil
-}
-func (d dirStore) List(_ context.Context, dir string) ([]storage.Object, error) {
-	entries, _ := os.ReadDir(d.at(dir))
-	var out []storage.Object
-	for _, e := range entries {
-		if i, err := e.Info(); err == nil && !e.IsDir() {
-			out = append(out, storage.Object{Name: e.Name(), Size: i.Size(), ModTime: i.ModTime()})
-		}
-	}
-	return out, nil
-}
-func (d dirStore) Stat(_ context.Context, name string) (storage.Object, error) {
-	i, err := os.Stat(d.at(name))
-	if err != nil {
-		return storage.Object{}, storage.ErrNotFound
-	}
-	return storage.Object{Name: path.Base(name), Size: i.Size()}, nil
-}
-func copyFile(from, to string) error {
-	b, err := os.ReadFile(from)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(to, b, 0o600)
-}
-func (d dirStore) Upload(_ context.Context, local, name string, _ storage.Progress) error {
-	return copyFile(local, d.at(name))
-}
-func (d dirStore) Download(_ context.Context, name, local string, _ storage.Progress) error {
-	return copyFile(d.at(name), local)
-}
-func (d dirStore) Sync(_ context.Context, dir, pattern, to string) error {
-	found, _ := filepath.Glob(filepath.Join(d.at(dir), pattern))
-	for _, f := range found {
-		if err := copyFile(f, filepath.Join(to, filepath.Base(f))); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-func (d dirStore) Put(_ context.Context, name string, b []byte) error {
-	must := os.MkdirAll(filepath.Dir(d.at(name)), 0o700)
-	return errors.Join(must, os.WriteFile(d.at(name), b, 0o600))
-}
-func (d dirStore) Delete(_ context.Context, name string) error { return os.Remove(d.at(name)) }
-
-type fakeDB struct {
-	dbdump.Driver
-	data map[string]string
-	fail map[string]error
-}
-
-func (*fakeDB) Settings(context.Context, string, archive.DBMeta) error { return nil }
-func (f *fakeDB) Tools() error                                         { return nil }
-func (f *fakeDB) Ping(context.Context) error                           { return f.fail["ping"] }
-func (f *fakeDB) List(context.Context) ([]string, error) {
-	var out []string
-	for n := range f.data {
-		out = append(out, n)
-	}
-	return out, nil
-}
-func (f *fakeDB) Size(context.Context, string) (int64, error) { return 1, nil }
-func (f *fakeDB) Inspect(_ context.Context, db string) (archive.DBMeta, error) {
-	return archive.DBMeta{Name: db, Type: "mysql"}, nil
-}
-func (f *fakeDB) Dump(_ context.Context, db string, w io.Writer) error {
-	_, err := io.WriteString(w, f.data[db])
-	return errors.Join(err, f.fail["dump "+db])
-}
-func (f *fakeDB) Exists(_ context.Context, db string) (bool, error) {
-	_, ok := f.data[db]
-	return ok, nil
-}
-func (f *fakeDB) CanCreate(context.Context, string) (bool, error) { return true, nil }
-func (f *fakeDB) MissingRoles(context.Context, archive.DBMeta) ([]string, error) {
-	return nil, nil
-}
-func (f *fakeDB) Create(_ context.Context, db string, _ archive.DBMeta) error {
-	f.data[db] = ""
-	return nil
-}
-func (f *fakeDB) Drop(_ context.Context, db string) error { delete(f.data, db); return nil }
-func (f *fakeDB) Load(_ context.Context, db string, r io.Reader) error {
-	b, err := io.ReadAll(r)
-	f.data[db] = string(b)
-	return err
-}
-
-// fakeRunner stands in for the person's real crontab.
-type fakeRunner struct {
-	runner.Runner
-	crontab string
-}
-
-func (f *fakeRunner) Look(string) error { return nil }
-func (f *fakeRunner) Run(ctx context.Context, c runner.Cmd) error {
-	if c.Name != "crontab" {
-		return f.Runner.Run(ctx, c)
-	}
-	if c.Args[0] == "-l" {
-		_, err := io.WriteString(c.Stdout, f.crontab)
-		return err
-	}
-	b, err := io.ReadAll(c.Stdin)
-	f.crontab = string(b)
-	return err
-}
+var must = testkit.Must
 
 type world struct {
-	t       *testing.T
-	home    string
-	bucket  string
-	files   string
-	db      *fakeDB
-	run     *fakeRunner
-	storage error
-	tty     bool
+	*testkit.World
+	t   *testing.T
+	tty bool
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("run as an ordinary user, so that /etc is never touched")
-	}
-	w := &world{t: t, home: t.TempDir(), bucket: t.TempDir(), files: t.TempDir(),
-		db: &fakeDB{data: map[string]string{"shop": "shop data"}, fail: map[string]error{}}, run: &fakeRunner{}}
-	t.Setenv("HOME", w.home)
-	must(t, os.WriteFile(filepath.Join(w.files, "a.txt"), []byte("hello"), 0o600))
+	w := &world{World: testkit.New(t), t: t}
 	oldEngine, oldTerminal := newEngine, isTerminal
 	t.Cleanup(func() { newEngine, isTerminal = oldEngine, oldTerminal })
-	newEngine = func(p paths.Paths) (*engine.Engine, error) {
-		e, err := engine.New(p)
-		w.run.Runner = e.Runner
-		e.Runner = w.run
-		e.OpenDB = func(dbdump.Conn) (dbdump.Driver, error) { return w.db, nil }
-		e.OpenStorage = func(config.Destination, config.S3Keys) (storage.Store, error) {
-			return dirStore{root: w.bucket, fail: &w.storage}, nil
-		}
-		return e, err
-	}
+	newEngine = func(paths.Paths) (*engine.Engine, error) { return w.Engine() }
 	isTerminal = func(io.Reader) bool { return w.tty }
 	return w
 }
@@ -260,20 +101,13 @@ func (w *world) file(text string) string {
 	return f.Name()
 }
 
-func (w *world) config() (config.Config, config.Secrets) {
-	w.t.Helper()
-	c, s, _, err := config.NewStore(paths.Resolve(501, w.home)).Load()
-	must(w.t, err)
-	return c, s
-}
-
 // ready has a server name, a destination and an enabled job.
 func (w *world) ready() {
 	w.t.Helper()
 	w.ok("server", "init", "web")
 	w.ok("destination", "add", "main", "--bucket", "b", "--access-key-id", "ID", "--secret-key-file", w.file("s3-secret"))
 	w.ok("job", "add", "shop", "--type", "mysql", "--user", "bob", "--password-file", w.file("db-secret"), "--database", "shop",
-		"--path", w.files, "--schedule", "0 2 * * *", "--backup-password-file", w.file("backup-secret"))
+		"--path", w.Files, "--schedule", "0 2 * * *", "--backup-password-file", w.file("backup-secret"))
 }
 
 func TestExitCodes(t *testing.T) {
@@ -282,11 +116,11 @@ func TestExitCodes(t *testing.T) {
 	if r := w.do(nil, "backup"); r.code != 0 || !strings.Contains(r.out, "complete") {
 		t.Errorf("complete: %+v", r)
 	}
-	w.db.fail["dump shop"] = errors.New("broken table")
+	w.DB.Fail["dump shop"] = errors.New("broken table")
 	if r := w.do(nil, "backup", "shop"); r.code != 3 || !strings.Contains(r.err, "broken table") {
 		t.Errorf("partial: %+v", r)
 	}
-	w.storage = errors.New("no bucket")
+	w.BreakStorage(errors.New("no bucket"))
 	if r := w.do(nil, "backup", "--all"); r.code != 1 || !strings.Contains(r.err, "no bucket") {
 		t.Errorf("failed: %+v", r)
 	}
@@ -304,7 +138,7 @@ func TestHelpAndVersionWithoutConfig(t *testing.T) {
 			t.Errorf("%v: %+v", args, r)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(w.home, ".snapback")); err == nil {
+	if _, err := os.Stat(filepath.Join(w.Home, ".snapback")); err == nil {
 		t.Error("help made a settings folder")
 	}
 	export := w.file("version = 2\n[server]\nname = 'web'\nid = 'abc123'")
@@ -351,9 +185,9 @@ func TestPasswordJobNeedsProof(t *testing.T) {
 	w.tty = true
 	w.ok("server", "init", "web")
 	w.ok("destination", "add", "main", "--remote", "r", "--bucket", "b")
-	add := []string{"job", "add", "shop", "--path", w.files}
+	add := []string{"job", "add", "shop", "--path", w.Files}
 	r := w.do(typed("not it", "still not it", "no"), add...)
-	c, s := w.config()
+	c, s := w.Settings()
 	if c.Jobs["shop"].Enabled || len(s.Passwords["shop"]) != 1 || !strings.Contains(r.out+r.err, "job enable shop") {
 		t.Errorf("enabled without proof: %+v", r)
 	}
@@ -369,7 +203,7 @@ func TestPasswordJobNeedsProof(t *testing.T) {
 	}
 	w.ok("job", "disable", "shop")
 	w.ok("job", "enable", "shop")
-	if c, _ := w.config(); !c.Jobs["shop"].Enabled {
+	if c, _ := w.Settings(); !c.Jobs["shop"].Enabled {
 		t.Error("not enabled")
 	}
 	w.checkLogHides(pw)
@@ -377,14 +211,14 @@ func TestPasswordJobNeedsProof(t *testing.T) {
 	if r := w.do(&answers{next: []func(string) string{lastShown}}, add...); r.code != 0 {
 		t.Errorf("got %+v", r)
 	}
-	if c, _ := w.config(); !c.Jobs["shop"].Enabled {
+	if c, _ := w.Settings(); !c.Jobs["shop"].Enabled {
 		t.Error("typing the password back did not enable the job")
 	}
 }
 
 func (w *world) checkLogHides(secret string) {
 	w.t.Helper()
-	b, err := os.ReadFile(filepath.Join(w.home, ".snapback/logs/snapback.log"))
+	b, err := os.ReadFile(filepath.Join(w.Home, ".snapback/logs/snapback.log"))
 	must(w.t, err)
 	if len(b) == 0 || strings.Contains(string(b), secret) {
 		w.t.Errorf("log is empty or shows a secret:\n%s", b)
@@ -398,12 +232,12 @@ func TestKeyJobNeedsProof(t *testing.T) {
 	w.ok("destination", "add", "main", "--remote", "r", "--bucket", "b")
 	private := ""
 	publicKey := func(string) string {
-		c, _ := w.config()
+		c, _ := w.Settings()
 		return c.Jobs["shop"].Encryption.Recipient
 	}
 	remember := func(screen string) string { private = lastShown(screen); return "" }
-	r := w.do(&answers{next: []func(string) string{remember, publicKey, publicKey}}, "job", "add", "shop", "--path", w.files, "--encryption", "key")
-	c, _ := w.config()
+	r := w.do(&answers{next: []func(string) string{remember, publicKey, publicKey}}, "job", "add", "shop", "--path", w.Files, "--encryption", "key")
+	c, _ := w.Settings()
 	if c.Jobs["shop"].Enabled || !strings.HasPrefix(private, "AGE-SECRET-KEY-") {
 		t.Fatalf("got %+v", r)
 	}
@@ -413,7 +247,7 @@ func TestKeyJobNeedsProof(t *testing.T) {
 	if r := w.do(typed(private), "job", "enable", "shop"); r.code != 0 {
 		t.Errorf("got %+v", r)
 	}
-	must(t, filepath.Walk(filepath.Join(w.home, ".snapback"), func(p string, i os.FileInfo, err error) error {
+	must(t, filepath.Walk(filepath.Join(w.Home, ".snapback"), func(p string, i os.FileInfo, err error) error {
 		if err == nil && !i.IsDir() {
 			if b, _ := os.ReadFile(p); strings.Contains(string(b), private) {
 				t.Errorf("%s holds the private key", p)
@@ -424,8 +258,8 @@ func TestKeyJobNeedsProof(t *testing.T) {
 	_, public, err := crypt.GenerateKey()
 	must(t, err)
 	w.tty = false
-	w.ok("job", "add", "two", "--path", w.files, "--public-key", public)
-	if c, _ := w.config(); !c.Jobs["two"].Enabled {
+	w.ok("job", "add", "two", "--path", w.Files, "--public-key", public)
+	if c, _ := w.Settings(); !c.Jobs["two"].Enabled {
 		t.Error("an own public key counts as saved")
 	}
 }
@@ -434,7 +268,7 @@ func TestPasswordChangeKeepsOld(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
 	w.ok("job", "edit", "shop", "--backup-password-file", w.file("new-secret"))
-	c, s := w.config()
+	c, s := w.Settings()
 	if !reflect.DeepEqual(s.Passwords["shop"], []string{"new-secret", "backup-secret"}) || !c.Jobs["shop"].Enabled {
 		t.Errorf("got %v", s.Passwords)
 	}
@@ -442,7 +276,7 @@ func TestPasswordChangeKeepsOld(t *testing.T) {
 	if r := w.do(typed("x", "x", "x"), "job", "edit", "shop", "--new-password"); r.code != 1 {
 		t.Errorf("got %+v", r)
 	}
-	if _, s := w.config(); len(s.Passwords["shop"]) != 2 {
+	if _, s := w.Settings(); len(s.Passwords["shop"]) != 2 {
 		t.Error("the password changed without proof")
 	}
 }
@@ -450,41 +284,41 @@ func TestPasswordChangeKeepsOld(t *testing.T) {
 func TestJobEdit(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
-	if !strings.Contains(w.run.crontab, "0 2 * * *") {
-		t.Errorf("crontab: %s", w.run.crontab)
+	if !strings.Contains(w.Run.Crontab, "0 2 * * *") {
+		t.Errorf("crontab: %s", w.Run.Crontab)
 	}
 	w.ok("job", "edit", "shop", "--schedule", "0 5 * * *", "--daily", "9", "--exclude", "*.log")
 	w.ok("job", "edit", "shop", "--source", "old", "--type", "postgresql", "--all-databases", "--password-file", w.file("pg-secret"))
-	c, s := w.config()
+	c, s := w.Settings()
 	j := c.Jobs["shop"]
 	if j.Schedule != "0 5 * * *" || j.Retention.Daily != 9 || j.Retention.Weekly != 4 || len(j.Sources) != 3 || j.Sources[0].User != "bob" ||
 		!reflect.DeepEqual(j.Sources[1].Exclude, []string{"*.log"}) || !j.Sources[2].All || s.Databases["shop/old"] != "pg-secret" || s.Databases["shop/db"] != "db-secret" {
 		t.Errorf("got %+v", j)
 	}
-	if !strings.Contains(w.run.crontab, "0 5 * * *") || strings.Contains(w.run.crontab, "0 2 * * *") {
-		t.Errorf("crontab: %s", w.run.crontab)
+	if !strings.Contains(w.Run.Crontab, "0 5 * * *") || strings.Contains(w.Run.Crontab, "0 2 * * *") {
+		t.Errorf("crontab: %s", w.Run.Crontab)
 	}
 	w.ok("job", "edit", "shop", "--remove-source", "old")
-	if c, s := w.config(); len(c.Jobs["shop"].Sources) != 2 || s.Databases["shop/old"] != "" {
+	if c, s := w.Settings(); len(c.Jobs["shop"].Sources) != 2 || s.Databases["shop/old"] != "" {
 		t.Error("the source was not removed")
 	}
 	if r := w.do(nil, "job", "edit", "shop", "--schedule", "often"); r.code == 0 {
 		t.Error("accepted a bad schedule")
 	}
 	w.ok("job", "remove", "shop", "--yes")
-	c, s = w.config()
-	if len(c.Jobs) != 0 || len(s.Databases) != 0 || len(s.Passwords["shop"]) == 0 || strings.Contains(w.run.crontab, "backup shop") {
-		t.Errorf("got %+v, %+v, %s", c.Jobs, s, w.run.crontab)
+	c, s = w.Settings()
+	if len(c.Jobs) != 0 || len(s.Databases) != 0 || len(s.Passwords["shop"]) == 0 || strings.Contains(w.Run.Crontab, "backup shop") {
+		t.Errorf("got %+v, %+v, %s", c.Jobs, s, w.Run.Crontab)
 	}
 }
 
 func TestDestinationIsTestedBeforeSaving(t *testing.T) {
 	w := newWorld(t)
-	w.storage = errors.New("access denied")
+	w.BreakStorage(errors.New("access denied"))
 	if r := w.do(nil, "destination", "add", "main", "--remote", "r", "--bucket", "b"); r.code != 1 || !strings.Contains(r.err, "access denied") {
 		t.Errorf("got %+v", r)
 	}
-	w.storage = nil
+	w.FixStorage()
 	w.ready()
 	if r := w.do(nil, "destination", "remove", "main", "--yes"); r.code != 1 || !strings.Contains(r.err, "shop") {
 		t.Errorf("got %+v", r)
@@ -495,7 +329,7 @@ func (w *world) backedUp() {
 	w.t.Helper()
 	w.ready()
 	w.ok("backup")
-	w.db.data["shop"] = "newer data"
+	w.DB.Data["shop"] = "newer data"
 }
 
 func TestOverwriteNeedsTypedName(t *testing.T) {
@@ -506,17 +340,17 @@ func TestOverwriteNeedsTypedName(t *testing.T) {
 		t.Errorf("got %+v", r)
 	}
 	w.tty = true
-	if r := w.do(typed("sho"), append(restore, "--overwrite")...); r.code != 1 || w.db.data["shop"] != "newer data" {
+	if r := w.do(typed("sho"), append(restore, "--overwrite")...); r.code != 1 || w.DB.Data["shop"] != "newer data" {
 		t.Errorf("got %+v", r)
 	}
-	if r := w.do(typed("shop"), append(restore, "--overwrite")...); r.code != 0 || w.db.data["shop"] != "shop data" || !strings.Contains(r.out, "safety_") {
+	if r := w.do(typed("shop"), append(restore, "--overwrite")...); r.code != 0 || w.DB.Data["shop"] != "shop data" || !strings.Contains(r.out, "safety_") {
 		t.Errorf("got %+v", r)
 	}
 	w.tty = false
-	w.ok("restore", "shop", "--db", "shop:copy", "--files", w.files, "--to", filepath.Join(w.home, "out"), "--yes")
-	b, _ := os.ReadFile(filepath.Join(w.home, "out", w.files, "a.txt"))
-	if w.db.data["copy"] != "shop data" || string(b) != "hello" {
-		t.Errorf("got %v, %q", w.db.data, b)
+	w.ok("restore", "shop", "--db", "shop:copy", "--files", w.Files, "--to", filepath.Join(w.Home, "out"), "--yes")
+	b, _ := os.ReadFile(filepath.Join(w.Home, "out", w.Files, "a.txt"))
+	if w.DB.Data["copy"] != "shop data" || string(b) != "hello" {
+		t.Errorf("got %v, %q", w.DB.Data, b)
 	}
 	w.ok(append(restore, "--overwrite", "--yes")...)
 }
@@ -526,7 +360,7 @@ func TestNonInteractiveNeverHangs(t *testing.T) {
 	w.backedUp()
 	for want, args := range map[string][]string{
 		"--yes":                  {"restore", "shop", "--db", "shop:x"},
-		"--backup-password-file": {"job", "add", "x", "--path", w.files},
+		"--backup-password-file": {"job", "add", "x", "--path", w.Files},
 		"--password-file":        {"job", "add", "x", "--type", "mysql", "--database", "shop", "--backup-password-file", w.file("p")},
 		"--url-file":             {"notify", "add", "ops", "--type", "slack"},
 		"--secret-key-file":      {"destination", "add", "d", "--bucket", "b", "--access-key-id", "x"},
@@ -553,21 +387,21 @@ func TestNonInteractiveNeverHangs(t *testing.T) {
 func TestLostServerRestore(t *testing.T) {
 	w := newWorld(t)
 	w.backedUp()
-	c, _ := w.config()
+	c, _ := w.Settings()
 	server := c.Server.Name + "-" + c.Server.ID
-	w.home = t.TempDir()
-	t.Setenv("HOME", w.home)
+	w.Home = t.TempDir()
+	t.Setenv("HOME", w.Home)
 	w.ok("destination", "add", "old", "--remote", "r", "--bucket", "b")
 	if r := w.ok("list", "--all-servers"); !strings.Contains(r.out, server) {
 		t.Errorf("got %+v", r)
 	}
 	w.ok("restore", "shop", "--server", server, "--destination", "old", "--password-file", w.file("backup-secret"),
 		"--db", "shop:rescued", "--db-type", "mysql", "--db-user", "root", "--db-password-file", w.file("x"), "--yes")
-	if w.db.data["rescued"] != "shop data" {
-		t.Errorf("got %v", w.db.data)
+	if w.DB.Data["rescued"] != "shop data" {
+		t.Errorf("got %v", w.DB.Data)
 	}
 	w.ok("server", "adopt", server, "--yes")
-	if n, _ := w.config(); n.Server.ID != c.Server.ID {
+	if n, _ := w.Settings(); n.Server.ID != c.Server.ID {
 		t.Errorf("got %+v", n.Server)
 	}
 }
@@ -589,7 +423,7 @@ func TestConfigShowHidesSecrets(t *testing.T) {
 func TestExportImport(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
-	plain, locked := filepath.Join(w.home, "plain.toml"), filepath.Join(w.home, "locked.age")
+	plain, locked := filepath.Join(w.Home, "plain.toml"), filepath.Join(w.Home, "locked.age")
 	w.ok("config", "export", plain)
 	w.ok("config", "export", locked, "--with-secrets", "--password-file", w.file("export-pw"))
 	a, err := os.ReadFile(plain)
@@ -601,14 +435,14 @@ func TestExportImport(t *testing.T) {
 	if strings.Contains(string(a), "secret") || !bytes.HasPrefix(b, []byte("age-encryption.org")) || st.Mode().Perm() != 0o600 {
 		t.Errorf("got %s", a)
 	}
-	c, s := w.config()
-	w.home = t.TempDir()
-	t.Setenv("HOME", w.home)
+	c, s := w.Settings()
+	w.Home = t.TempDir()
+	t.Setenv("HOME", w.Home)
 	if r := w.do(nil, "config", "import", locked, "--password-file", w.file("wrong")); r.code != 1 {
 		t.Errorf("got %+v", r)
 	}
 	w.ok("config", "import", locked, "--password-file", w.file("export-pw"))
-	c2, s2 := w.config()
+	c2, s2 := w.Settings()
 	if !reflect.DeepEqual(c, c2) || !reflect.DeepEqual(s, s2) {
 		t.Errorf("got  %+v\nwant %+v", c2, c)
 	}
@@ -616,7 +450,7 @@ func TestExportImport(t *testing.T) {
 		t.Errorf("replaced settings without asking: %+v", r)
 	}
 	w.ok("config", "import", plain, "--yes")
-	if _, s3 := w.config(); !reflect.DeepEqual(s, s3) {
+	if _, s3 := w.Settings(); !reflect.DeepEqual(s, s3) {
 		t.Error("an import without secrets dropped the saved ones")
 	}
 }
@@ -627,34 +461,34 @@ func (w *world) v1(replace ...string) string {
 	w.t.Helper()
 	b, err := os.ReadFile("../v1/testdata/config.conf")
 	must(w.t, err)
-	text := strings.NewReplacer(append(replace, `"/etc/my app"`, "", "/var/www/html\"\n", w.files+"\"\n", "db1, db2", "shop",
+	text := strings.NewReplacer(append(replace, `"/etc/my app"`, "", "/var/www/html\"\n", w.Files+"\"\n", "db1, db2", "shop",
 		"https://hooks.slack.com/services/T/B/X", "")...).Replace(string(b))
-	file := filepath.Join(w.home, ".snapback/config.conf")
+	file := filepath.Join(w.Home, ".snapback/config.conf")
 	must(w.t, os.MkdirAll(filepath.Dir(file), 0o755))
 	must(w.t, os.WriteFile(file, []byte(text), 0o644))
-	w.run.crontab = v1Cron
+	w.Run.Crontab = v1Cron
 	return file
 }
 
 func TestImportV1Activate(t *testing.T) {
 	w := newWorld(t)
 	file := w.v1()
-	w.storage = errors.New("no access")
+	w.BreakStorage(errors.New("no access"))
 	first := w.do(nil, "import-v1", "--activate")
-	if first.code != 1 || w.run.crontab != v1Cron {
-		t.Errorf("got %+v, %s", first, w.run.crontab)
+	if first.code != 1 || w.Run.Crontab != v1Cron {
+		t.Errorf("got %+v, %s", first, w.Run.Crontab)
 	}
-	if c, _ := w.config(); c.Jobs["main"].Enabled {
+	if c, _ := w.Settings(); c.Jobs["main"].Enabled {
 		t.Error("enabled although the test failed")
 	}
-	w.storage = nil
+	w.FixStorage()
 	r := w.ok("import-v1", "--activate")
-	c, s := w.config()
+	c, s := w.Settings()
 	if j := c.Jobs["main"]; !j.Enabled || j.Schedule != "0 4 * * *" || s.Passwords["main"][0] != "testpass123" || c.Server.Name == "" {
 		t.Errorf("got %+v", j)
 	}
-	if strings.Contains(w.run.crontab, ">>") || !strings.Contains(w.run.crontab, "0 4 * * *") || !strings.HasPrefix(w.run.crontab, "MAILTO=me\n") {
-		t.Errorf("crontab:\n%s", w.run.crontab)
+	if strings.Contains(w.Run.Crontab, ">>") || !strings.Contains(w.Run.Crontab, "0 4 * * *") || !strings.HasPrefix(w.Run.Crontab, "MAILTO=me\n") {
+		t.Errorf("crontab:\n%s", w.Run.Crontab)
 	}
 	st, err := os.Stat(file + ".v1")
 	must(t, err)
@@ -670,13 +504,13 @@ func TestImportV1Activate(t *testing.T) {
 func TestImportV1NeedsPasswordNoTerminal(t *testing.T) {
 	w := newWorld(t)
 	file := w.v1("ZIP_PASSWORD='testpass123'", "ZIP_PASSWORD=''")
-	if r := w.do(nil, "import-v1", "--activate"); r.code != 2 || w.run.crontab != v1Cron {
+	if r := w.do(nil, "import-v1", "--activate"); r.code != 2 || w.Run.Crontab != v1Cron {
 		t.Errorf("got %+v", r)
 	}
 	if _, err := os.Stat(file); err != nil {
 		t.Error("v1's settings were moved")
 	}
-	if _, err := os.Stat(filepath.Join(w.home, ".snapback/config.toml")); err == nil {
+	if _, err := os.Stat(filepath.Join(w.Home, ".snapback/config.toml")); err == nil {
 		t.Error("settings were saved")
 	}
 }
@@ -703,8 +537,8 @@ func TestListJSON(t *testing.T) {
 	}
 	w.ok("unpin", "shop", id)
 	w.ok("verify", "shop", id)
-	r = w.ok("download", "shop", id, w.home)
-	if _, err := os.Stat(filepath.Join(w.home, id+".tar.zst.age")); err != nil {
+	r = w.ok("download", "shop", id, w.Home)
+	if _, err := os.Stat(filepath.Join(w.Home, id+".tar.zst.age")); err != nil {
 		t.Errorf("%v: %+v", err, r)
 	}
 }
@@ -717,7 +551,7 @@ func TestV1CommandNames(t *testing.T) {
 			t.Errorf("%v: %+v", args, r)
 		}
 	}
-	if c, _ := w.config(); c.Jobs["shop"].Schedule != "0 6 * * *" {
+	if c, _ := w.Settings(); c.Jobs["shop"].Schedule != "0 6 * * *" {
 		t.Errorf("got %q", c.Jobs["shop"].Schedule)
 	}
 }
@@ -732,22 +566,6 @@ func TestScheduledRunIsQuiet(t *testing.T) {
 		t.Errorf("got %+v", r)
 	}
 	w.checkLogHides("db-secret")
-}
-
-func TestLogRotation(t *testing.T) {
-	dir := t.TempDir()
-	l := logFile{path: filepath.Join(dir, "snapback.log"), limit: 100}
-	for i := range 100 {
-		l.write(fmt.Sprintf("line %d", i))
-	}
-	files, _ := os.ReadDir(dir)
-	b, _ := os.ReadFile(l.path)
-	if len(files) != 6 || !strings.Contains(string(b), "line 99") {
-		t.Errorf("%d files, newest: %s", len(files), b)
-	}
-	if st, _ := os.Stat(l.path); st.Mode().Perm() != 0o600 {
-		t.Error("the log is not private")
-	}
 }
 
 func TestCommandsAreDocumented(t *testing.T) {
@@ -781,7 +599,7 @@ func TestEditDoesNotReplaceProof(t *testing.T) {
 	w.ok("server", "init", "web")
 	w.ok("destination", "add", "main", "--remote", "r", "--bucket", "b")
 	for _, mode := range []string{"key", "password"} {
-		w.do(typed("a", "b", "c"), "job", "add", mode, "--path", w.files, "--encryption", mode)
+		w.do(typed("a", "b", "c"), "job", "add", mode, "--path", w.Files, "--encryption", mode)
 		w.ok("job", "edit", mode, "--daily", "14")
 		if r := w.do(typed("a", "b", "c"), "job", "enable", mode); r.code != 1 {
 			t.Errorf("%s: enabled without proof after an edit: %+v", mode, r)
@@ -802,39 +620,39 @@ func TestEditDoesNotReplaceProof(t *testing.T) {
 func TestActivateKeepsEdits(t *testing.T) {
 	w := newWorld(t)
 	w.v1()
-	w.run.crontab = strings.Replace(v1Cron, "0 4 * * *", "0 4 * * 1#2", 1)
-	old := w.run.crontab
+	w.Run.Crontab = strings.Replace(v1Cron, "0 4 * * *", "0 4 * * 1#2", 1)
+	old := w.Run.Crontab
 	w.ok("import-v1")
-	if r := w.do(nil, "import-v1", "--activate"); r.code != 1 || !strings.Contains(r.err, "schedule") || w.run.crontab != old {
-		t.Errorf("activated without a schedule: %+v\n%s", r, w.run.crontab)
+	if r := w.do(nil, "import-v1", "--activate"); r.code != 1 || !strings.Contains(r.err, "schedule") || w.Run.Crontab != old {
+		t.Errorf("activated without a schedule: %+v\n%s", r, w.Run.Crontab)
 	}
 	if r := w.do(nil, "import-v1"); r.code != 1 || !strings.Contains(r.err, "already") {
 		t.Errorf("imported again: %+v", r)
 	}
 	w.ok("job", "edit", "main", "--schedule", "0 4 * * 7", "--host", "db.internal")
 	w.ok("import-v1", "--activate")
-	c, _ := w.config()
+	c, _ := w.Settings()
 	j := c.Jobs["main"]
 	host := ""
 	for _, s := range j.Sources {
 		host += s.Host
 	}
-	if !j.Enabled || j.Schedule != "0 4 * * 7" || host != "db.internal" || !strings.Contains(w.run.crontab, "0 4 * * 7") {
-		t.Errorf("got %+v\n%s", j, w.run.crontab)
+	if !j.Enabled || j.Schedule != "0 4 * * 7" || host != "db.internal" || !strings.Contains(w.Run.Crontab, "0 4 * * 7") {
+		t.Errorf("got %+v\n%s", j, w.Run.Crontab)
 	}
 }
 
 func TestOldPasswordsSurviveImports(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
-	locked := filepath.Join(w.home, "locked.age")
+	locked := filepath.Join(w.Home, "locked.age")
 	w.ok("config", "export", locked, "--with-secrets", "--password-file", w.file("export-pw"))
 	w.ok("job", "edit", "shop", "--backup-password-file", w.file("newer-secret"))
 	w.ok("backup")
 	w.ok("restore", "shop", "--db", "shop", "--overwrite", "--yes")
-	_, before := w.config()
+	_, before := w.Settings()
 	w.ok("config", "import", locked, "--password-file", w.file("export-pw"), "--yes")
-	_, after := w.config()
+	_, after := w.Settings()
 	if !reflect.DeepEqual(after.Passwords["shop"], []string{"backup-secret", "newer-secret"}) || after.SafetyKey != before.SafetyKey || after.SafetyKey == "" {
 		t.Errorf("got %v", after.Passwords)
 	}
@@ -843,7 +661,7 @@ func TestOldPasswordsSurviveImports(t *testing.T) {
 	w.ok("job", "edit", "main", "--backup-password-file", w.file("second"))
 	w.ok("job", "remove", "main", "--yes")
 	w.ok("import-v1")
-	if _, s := w.config(); !reflect.DeepEqual(s.Passwords["main"], []string{"testpass123", "second"}) {
+	if _, s := w.Settings(); !reflect.DeepEqual(s.Passwords["main"], []string{"testpass123", "second"}) {
 		t.Errorf("got %v", s.Passwords["main"])
 	}
 }
@@ -864,7 +682,7 @@ func TestKeyFileOnStandardInput(t *testing.T) {
 func TestAsksWhenSavedPasswordIsWrong(t *testing.T) {
 	w := newWorld(t)
 	w.backedUp()
-	must(t, config.NewStore(paths.Resolve(501, w.home)).Update(func(_ *config.Config, s *config.Secrets) error {
+	must(t, config.NewStore(paths.Resolve(501, w.Home)).Update(func(_ *config.Config, s *config.Secrets) error {
 		s.Passwords["shop"] = []string{"another"}
 		return nil
 	}))
@@ -881,14 +699,14 @@ func TestActivateAfterUnprovenPassword(t *testing.T) {
 	w := newWorld(t)
 	w.v1()
 	w.ok("import-v1")
-	must(t, config.NewStore(paths.Resolve(501, w.home)).Update(func(c *config.Config, _ *config.Secrets) error {
+	must(t, config.NewStore(paths.Resolve(501, w.Home)).Update(func(c *config.Config, _ *config.Secrets) error {
 		j := c.Jobs["main"]
 		j.Encryption.Saved = false
 		c.Jobs["main"] = j
 		return nil
 	}))
 	r := w.do(nil, "import-v1", "--activate")
-	if r.code != 1 || !strings.Contains(r.err, "job edit main --encryption password") || w.run.crontab != v1Cron {
+	if r.code != 1 || !strings.Contains(r.err, "job edit main --encryption password") || w.Run.Crontab != v1Cron {
 		t.Fatalf("got %+v", r)
 	}
 	w.tty = true
@@ -897,7 +715,7 @@ func TestActivateAfterUnprovenPassword(t *testing.T) {
 		t.Fatalf("got %+v", r)
 	}
 	w.ok("import-v1", "--activate")
-	if c, _ := w.config(); !c.Jobs["main"].Enabled || w.run.crontab == v1Cron {
+	if c, _ := w.Settings(); !c.Jobs["main"].Enabled || w.Run.Crontab == v1Cron {
 		t.Errorf("not activated: %+v", c.Jobs["main"])
 	}
 }

@@ -8,16 +8,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/engine"
+	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/paths"
-	"github.com/DevWizardHQ/snapback/internal/schedule"
 )
 
 const (
@@ -44,7 +42,7 @@ type app struct {
 	in          io.Reader
 	lines       *bufio.Reader
 	out, errOut io.Writer
-	log         logFile
+	m           *manage.Manager
 	tty         bool
 	quiet       bool
 	started     bool
@@ -61,8 +59,12 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		fmt.Fprintln(errOut, "Error:", err)
 		return exitFailed
 	}
-	a := &app{eng: eng, in: in, lines: bufio.NewReader(in), out: out, errOut: errOut, tty: isTerminal(in),
-		log: logFile{path: filepath.Join(p.LogDir, "snapback.log"), limit: 10 << 20}}
+	m, err := manage.New(eng)
+	if err != nil {
+		fmt.Fprintln(errOut, "Error:", err)
+		return exitFailed
+	}
+	a := &app{eng: eng, m: m, in: in, lines: bufio.NewReader(in), out: out, errOut: errOut, tty: isTerminal(in)}
 	eng.Progress = a.step
 	root := a.root()
 	root.SetArgs(args)
@@ -76,7 +78,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	text := eng.Redactor.String(err.Error())
 	if text != "" {
 		fmt.Fprintln(errOut, "Error:", text)
-		a.log.write("error: " + text)
+		a.m.Log.Write("error: " + text)
 	}
 	var u *usageError
 	switch {
@@ -121,7 +123,7 @@ func (a *app) say(format string, args ...any) {
 	if !a.quiet {
 		fmt.Fprintln(a.out, line)
 	}
-	a.log.write(line)
+	a.m.Log.Write(line)
 }
 
 func (a *app) warn(format string, args ...any) {
@@ -129,12 +131,11 @@ func (a *app) warn(format string, args ...any) {
 	if !a.quiet {
 		fmt.Fprintln(a.errOut, line)
 	}
-	a.log.write(line)
+	a.m.Log.Write(line)
 }
 
 func (a *app) settings() (config.Config, config.Secrets, error) {
-	c, s, warnings, err := a.eng.Store.Load()
-	a.eng.Redactor.Add(s.All()...)
+	c, s, warnings, err := a.m.Settings()
 	for _, w := range warnings {
 		a.warn("%s", w)
 	}
@@ -150,7 +151,7 @@ func (a *app) oneJob(args []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	names := sorted(c.Jobs)
+	names := manage.Sorted(c.Jobs)
 	if len(names) == 1 {
 		return names[0], nil
 	}
@@ -158,42 +159,4 @@ func (a *app) oneJob(args []string) (string, error) {
 		return "", errors.New("there is no job yet; make one with: snapback job add")
 	}
 	return "", usage("name a job: %s", strings.Join(names, ", "))
-}
-
-func (a *app) applySchedule(ctx context.Context) error {
-	c, _, err := a.settings()
-	if err != nil {
-		return err
-	}
-	binary, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	if err := schedule.Install(ctx, a.eng.Paths, c.Jobs, binary, a.eng.Runner); err != nil {
-		return fmt.Errorf("the settings are saved, but the schedule is not active: %w", err)
-	}
-	return nil
-}
-
-type logFile struct {
-	path  string
-	limit int64
-}
-
-const oldLogs = 5
-
-// write never fails a command, and never creates the settings folder by itself.
-func (l logFile) write(line string) {
-	if st, err := os.Stat(l.path); err == nil && st.Size() >= l.limit {
-		for i := oldLogs - 1; i > 0; i-- {
-			_ = os.Rename(fmt.Sprintf("%s.%d", l.path, i), fmt.Sprintf("%s.%d", l.path, i+1))
-		}
-		_ = os.Rename(l.path, l.path+".1")
-	}
-	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	fmt.Fprintf(f, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), strings.ReplaceAll(line, "\n", "\n    "))
 }

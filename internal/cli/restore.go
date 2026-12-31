@@ -13,6 +13,7 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/crypt"
 	"github.com/DevWizardHQ/snapback/internal/dbdump"
 	"github.com/DevWizardHQ/snapback/internal/engine"
+	"github.com/DevWizardHQ/snapback/internal/manage"
 )
 
 type restoreFlags struct {
@@ -126,7 +127,7 @@ func (a *app) restoreSecrets(ctx context.Context, f *restoreFlags) error {
 		if err != nil {
 			return err
 		}
-		if err := a.unlockWith(r, text, true); err != nil {
+		if err := unlockWith(r, text, true); err != nil {
 			return err
 		}
 	case f.password.given():
@@ -134,7 +135,7 @@ func (a *app) restoreSecrets(ctx context.Context, f *restoreFlags) error {
 		if err != nil {
 			return err
 		}
-		if err := a.unlockWith(r, text, false); err != nil {
+		if err := unlockWith(r, text, false); err != nil {
 			return err
 		}
 	}
@@ -156,15 +157,13 @@ func (a *app) restoreSecrets(ctx context.Context, f *restoreFlags) error {
 	return nil
 }
 
-func (a *app) unlockWith(r *engine.RestoreRequest, text string, key bool) error {
+func unlockWith(r *engine.RestoreRequest, text string, key bool) error {
 	r.ZipPassword = text
-	var o crypt.Opener
-	var err error
-	if key || strings.Contains(text, "AGE-SECRET-KEY-") {
-		o, err = crypt.KeyOpener(text)
-	} else {
-		o, err = crypt.PasswordOpener(text)
+	open := manage.Unlock
+	if key {
+		open = crypt.KeyOpener
 	}
+	o, err := open(text)
 	r.Opener = &o
 	return err
 }
@@ -245,7 +244,7 @@ func (a *app) tryRestore(ctx context.Context, f *restoreFlags) (engine.RestoreRe
 				return res, aerr
 			}
 			a.eng.Redactor.Add(text)
-			if uerr := a.unlockWith(&f.req, text, false); uerr != nil {
+			if uerr := unlockWith(&f.req, text, false); uerr != nil {
 				return res, uerr
 			}
 		case errors.As(err, &admin):
