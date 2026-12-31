@@ -45,11 +45,12 @@ type escaping interface {
 
 // env is what every screen shares.
 type env struct {
-	m     *manage.Manager
-	tasks *tasks
-	now   func() time.Time
-	kept  map[string]kept
-	made  string // a new job, which the dashboard selects
+	m       *manage.Manager
+	tasks   *tasks
+	now     func() time.Time
+	kept    map[string]kept
+	changes int    // grows when backups may have changed
+	made    string // a new job, which the dashboard selects
 }
 
 type (
@@ -189,7 +190,14 @@ func (r *root) Update(msg tea.Msg) (m tea.Model, cmd tea.Cmd) {
 	return r, cmd
 }
 
+// changed makes screens read the backups again.
+func (u *env) changed() {
+	u.changes++
+	clear(u.kept)
+}
+
 func (r *root) acted(msg actedMsg) tea.Cmd {
+	r.env.changed()
 	r.asking = nil
 	text := msg.text
 	if msg.err != nil {

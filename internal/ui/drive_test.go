@@ -300,15 +300,15 @@ func (u *uiTest) until(what string, ok func(screen string) bool) *uiTest {
 	}
 }
 
-// holds finds text that may be broken into lines.
-func holds(screen, text string) bool {
+// has finds text that may be broken into lines.
+func has(screen, text string) bool {
 	return strings.Contains(screen, text) || strings.Contains(strings.Join(strings.Fields(screen), " "), text)
 }
 
 func (u *uiTest) wait(texts ...string) *uiTest {
 	u.t.Helper()
 	for _, text := range texts {
-		u.until("never saw "+text, func(s string) bool { return holds(s, text) })
+		u.until("never saw "+text, func(s string) bool { return has(s, text) })
 	}
 	return u
 }

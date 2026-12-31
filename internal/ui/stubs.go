@@ -21,6 +21,5 @@ func newExport(*env) screen                           { return stub{"export"} }
 func newImport(*env) screen                           { return stub{"import"} }
 func newLogs(*env) screen                             { return stub{"logs"} }
 func newServer(*env) screen                           { return stub{"server"} }
-func newJob(*env, engine.Location) screen             { return stub{"job"} }
 func newRestore(*env, engine.Location, string) screen { return stub{"restore"} }
 func newPrune(*env, string) screen                    { return stub{"prune"} }

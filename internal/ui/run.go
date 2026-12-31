@@ -111,7 +111,7 @@ func (s *runScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 	case doneMsg:
 		s.done, s.took = true, time.Since(s.started)
-		clear(s.u.kept)
+		s.u.changed()
 		if s.after != nil && !s.stopping {
 			if cmd := s.after(msg.Err); cmd != nil {
 				return s, cmd
@@ -135,19 +135,8 @@ func (s *runScreen) key(k string) tea.Cmd {
 	switch k {
 	case "enter", "space":
 		return pop()
-	case "up", "k":
-		s.scroll--
-	case "down", "j":
-		s.scroll++
-	case "pgup":
-		s.scroll -= s.page
-	case "pgdown":
-		s.scroll += s.page
-	case "home":
-		s.scroll = 0
-	case "end":
-		s.scroll = len(s.lines)
 	}
+	scrollBy(&s.scroll, k, s.page)
 	return nil
 }
 

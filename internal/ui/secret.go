@@ -169,6 +169,7 @@ func newChecks(u *env, name string, warnings []string) screen {
 		o := checks(ctx, u, name)
 		o.Lines = append([]string{good("Job " + name + " is saved and enabled"), ""}, o.Lines...)
 		o.Warnings = warnings
+		o.Next = []choice{{"b", "Run the first backup", replace(newBackup(u, name))}}
 		return o, nil
 	})
 }
@@ -182,6 +183,5 @@ func checks(ctx context.Context, u *env, name string) outcome {
 			o.Lines = append(o.Lines, good(clean(c.Name)))
 		}
 	}
-	o.Next = []choice{{"b", "Run the first backup", replace(newBackup(u, name))}}
 	return o
 }

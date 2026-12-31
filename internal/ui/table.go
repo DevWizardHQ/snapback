@@ -66,6 +66,22 @@ func (t *table) key(k string) bool {
 	return true
 }
 
+// toggle handles the keys of check boxes.
+func (t *table) toggle(k string) bool {
+	switch {
+	case k == "space" && t.selected() != nil:
+		t.rows[t.at].checked = !t.rows[t.at].checked
+	case k == "ctrl+a":
+		all := !slices.ContainsFunc(t.rows, func(r row) bool { return !r.checked })
+		for i := range t.rows {
+			t.rows[i].checked = !all
+		}
+	default:
+		return false
+	}
+	return true
+}
+
 func (t *table) view(width, height int) string {
 	if len(t.rows) == 0 {
 		return ""
