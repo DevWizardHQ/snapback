@@ -58,15 +58,20 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 
 	e.expireSafety()
 	run := state.Run{Job: job, Started: e.Now()}
-	m, skipped, err := e.backup(ctx, c, sec, job, o)
+	m, skipped, failed, err := e.backup(ctx, c, sec, job, o)
 	err = e.safe(err)
-	if err == nil && len(m.Missing) > skipped {
+	switch {
+	case err != nil:
+	case len(m.Missing) > skipped:
 		err = &safeError{text: "the backup is partial; missing: " + failures(m.Missing), err: ErrPartial}
+	case len(failed) > 0:
+		err = &safeError{text: "the backup is good, but not every copy; " + copyFailures(failed), err: ErrCopy}
 	}
+	run.FailedCopies = failed
 	run.Finished, run.ID, run.Size, run.Missing, run.Result = e.Now(), m.ID, m.Size, m.Missing, m.Result
 	if err != nil {
 		run.Error = err.Error()
-		if !errors.Is(err, ErrPartial) {
+		if !errors.Is(err, ErrPartial) && !errors.Is(err, ErrCopy) {
 			run.Result = "failed"
 		}
 	}
@@ -75,7 +80,11 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 	// A cancelled run must still tell people that it failed.
 	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
 	defer cancel()
+	if len(failed) > 0 {
+		e.notify(after, c, sec, job, "copy failed", copyFailures(failed))
+	}
 	switch {
+	case errors.Is(err, ErrCopy):
 	case err != nil:
 		e.notify(after, c, sec, job, run.Result, run.Error)
 	case j.NotifySuccess:
@@ -84,8 +93,8 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 	if recordErr != nil {
 		e.notify(after, c, sec, job, "warning", "could not write the history: "+recordErr.Error())
 	}
-	if err == nil && m.Result == manifest.Complete {
-		if warning := e.pruneAfter(ctx, c, sec, job); warning != "" {
+	if (err == nil || errors.Is(err, ErrCopy)) && m.Result == manifest.Complete {
+		if warning := e.pruneAfter(ctx, c, sec, job, failed); warning != "" {
 			after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
 			defer cancel()
 			e.notify(after, c, sec, job, "warning", warning)
@@ -134,16 +143,28 @@ func (e *Engine) notify(ctx context.Context, c config.Config, sec config.Secrets
 	}
 }
 
-func (e *Engine) pruneAfter(ctx context.Context, c config.Config, sec config.Secrets, job string) string {
+func (e *Engine) pruneAfter(ctx context.Context, c config.Config, sec config.Secrets, job string, failed map[string]string) string {
 	if e.IdentityChanged(c) {
 		return "this machine is not the one Snapback was set up on, so nothing was pruned; see: snapback server"
 	}
 	e.step("prune", "")
-	warning, err := e.prune(ctx, c, sec, job)
-	if err != nil {
-		return "the backup is good, but old backups were not pruned: " + err.Error()
+	var warnings []string
+	for i, name := range c.Jobs[job].Destinations {
+		if failed[name] != "" {
+			continue
+		}
+		warning, err := e.prune(ctx, c, sec, Location{Destination: name, Job: job})
+		if err != nil {
+			warning = "the backup is good, but old backups were not pruned: " + err.Error()
+		}
+		if warning != "" && i > 0 {
+			warning = name + ": " + warning
+		}
+		if warning != "" {
+			warnings = append(warnings, warning)
+		}
 	}
-	return warning
+	return strings.Join(warnings, "; ")
 }
 
 type dump struct {
@@ -166,7 +187,7 @@ func (b *backupRun) miss(source, name string, err error) {
 	b.m.Missing = append(b.m.Missing, manifest.Failure{Source: source, Name: name, Reason: b.Redactor.String(err.Error())})
 }
 
-func (e *Engine) backup(ctx context.Context, c config.Config, sec config.Secrets, job string, o BackupOptions) (_ manifest.Manifest, skipped int, _ error) {
+func (e *Engine) backup(ctx context.Context, c config.Config, sec config.Secrets, job string, o BackupOptions) (_ manifest.Manifest, skipped int, failed map[string]string, _ error) {
 	j := c.Jobs[job]
 	started := e.Now()
 	b := &backupRun{Engine: e, sec: sec, m: manifest.Manifest{
@@ -174,8 +195,8 @@ func (e *Engine) backup(ctx context.Context, c config.Config, sec config.Secrets
 		ServerName: c.Server.Name, ServerID: c.Server.ID, Encryption: j.Encryption.Mode,
 	}}
 	b.m.Archive = b.m.ID + manifest.ArchiveExt
-	fail := func(err error) (manifest.Manifest, int, error) {
-		return manifest.Manifest{ID: b.m.ID, Missing: b.m.Missing}, 0, err
+	fail := func(err error) (manifest.Manifest, int, map[string]string, error) {
+		return manifest.Manifest{ID: b.m.ID, Missing: b.m.Missing}, 0, nil, err
 	}
 
 	dir, err := filepath.Abs(e.workDir(c))
@@ -239,7 +260,7 @@ func (e *Engine) backup(ctx context.Context, c config.Config, sec config.Secrets
 	if err := b.upload(ctx, store, storage.Dir(c.Server, job)+"/"); err != nil {
 		return fail(err)
 	}
-	return b.m, skipped, nil
+	return b.m, skipped, b.copies(ctx, c, job), nil
 }
 
 func (b *backupRun) databases(ctx context.Context, job string, s config.Source) []dump {
@@ -416,30 +437,14 @@ func (b *backupRun) archive(ctx context.Context, lock crypt.Locker, dumps []dump
 }
 
 func (b *backupRun) upload(ctx context.Context, store storage.Store, dir string) error {
-	name := dir + b.m.Archive
-	b.step("upload", b.m.Archive)
-	err := store.Upload(ctx, filepath.Join(b.work, b.m.Archive), name, b.progress("upload", b.m.Archive))
-	if err == nil {
-		b.step("verify", b.m.Archive)
-		err = b.verify(ctx, store, name)
+	if b.m.Finished.IsZero() {
+		b.m.Finished = b.Now().UTC()
 	}
-	if err != nil {
-		after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
-		defer cancel()
-		if derr := store.Delete(after, name); derr != nil && !errors.Is(derr, storage.ErrNotFound) {
-			err = fmt.Errorf("%w; the incomplete upload %s could not be removed: %v", err, name, derr)
-		}
-		return fmt.Errorf("upload: %w", err)
-	}
-	b.m.Finished = b.Now().UTC()
 	text, err := json.MarshalIndent(withoutDetails(b.m), "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := store.Put(ctx, dir+b.m.ID+manifest.Ext, text); err != nil {
-		return fmt.Errorf("upload the manifest: %w", err)
-	}
-	return nil
+	return b.send(ctx, store, filepath.Join(b.work, b.m.Archive), dir, b.m, b.md5, text)
 }
 
 // withoutDetails leaves out reasons and warnings, because they name files and the manifest is not encrypted.
@@ -454,20 +459,6 @@ func withoutDetails(m manifest.Manifest) manifest.Manifest {
 	return m
 }
 
-func (b *backupRun) verify(ctx context.Context, store storage.Store, name string) error {
-	o, err := store.Stat(ctx, name)
-	if err != nil {
-		return err
-	}
-	if o.Size != b.m.Size {
-		return fmt.Errorf("storage has %d bytes instead of %d", o.Size, b.m.Size)
-	}
-	if o.MD5 != "" && o.MD5 != b.md5 {
-		return errors.New("the uploaded file differs from the local one")
-	}
-	return nil
-}
-
 func (e *Engine) TestJob(ctx context.Context, job string) []Check {
 	c, sec, j, err := e.loadJob(job)
 	if err != nil {
@@ -477,11 +468,13 @@ func (e *Engine) TestJob(ctx context.Context, job string) []Check {
 	add := func(name string, err error) { out = append(out, Check{Name: name, Err: e.safe(err)}) }
 	_, err = locker(j, sec, job)
 	add("encryption", err)
-	store, err := e.openDestination(c, sec, j.Destinations[0])
-	if err == nil {
-		err = withTime(ctx, store.Check)
+	for _, name := range j.Destinations {
+		store, err := e.openDestination(c, sec, name)
+		if err == nil {
+			err = withTime(ctx, store.Check)
+		}
+		add("destination "+name, err)
 	}
-	add("destination "+j.Destinations[0], err)
 	temp, err := os.MkdirTemp("", "snapback-test-")
 	if err != nil {
 		add("temporary folder", err)

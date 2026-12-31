@@ -15,7 +15,7 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-const CurrentVersion = 2
+const CurrentVersion = 3
 
 var containerRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
@@ -154,11 +154,21 @@ func (c Config) validateJob(j Job) error {
 	if len(j.Destinations) == 0 {
 		return errors.New("needs a destination")
 	}
-	if len(j.Destinations) > 1 {
-		return errors.New("this version supports one destination per job")
+	for i, name := range j.Destinations {
+		if _, ok := c.Destinations[name]; !ok {
+			return fmt.Errorf("destination %q does not exist", name)
+		}
+		if slices.Contains(j.Destinations[:i], name) {
+			return fmt.Errorf("destination %s is listed twice", name)
+		}
 	}
-	if _, ok := c.Destinations[j.Destinations[0]]; !ok {
-		return fmt.Errorf("destination %q does not exist", j.Destinations[0])
+	for _, name := range sortedKeys(j.CopyRetention) {
+		if !slices.Contains(j.Destinations[1:], name) {
+			return fmt.Errorf("copy_retention: %q is not another destination of this job", name)
+		}
+		if err := j.CopyRetention[name].Validate(); err != nil {
+			return fmt.Errorf("destination %s: %w", name, err)
+		}
 	}
 	if j.Schedule != "" {
 		if _, err := ParseSchedule(j.Schedule); err != nil {

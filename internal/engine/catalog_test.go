@@ -69,9 +69,9 @@ func TestMissingOrTruncatedArchiveIsNotGood(t *testing.T) {
 	if entry(t, c, short.ID).Broken != "archive size differs" || entry(t, c, gone.ID).Broken != "archive missing" {
 		t.Errorf("got %+v", c.Entries)
 	}
-	p, err := x.PlanPrune(ctx, "shop", &config.Retention{Last: 1})
+	p, err := x.PlanPrune(ctx, Location{Job: "shop"}, &config.Retention{Last: 1})
 	must(t, err)
-	_, err = x.Prune(ctx, "shop", p)
+	_, err = x.Prune(ctx, Location{Job: "shop"}, p)
 	must(t, err)
 	for name, want := range map[string]bool{good.Archive: true, good.ID + ".json": true, short.ID + ".json": true, gone.ID + ".json": false} {
 		if _, ok := x.store.objects[shopDir+name]; ok != want {
@@ -124,9 +124,9 @@ func TestBadManifestIsReportedNotFatal(t *testing.T) {
 	if len(c.Entries) != 2 || entry(t, c, bad.ID).Broken == "" || entry(t, c, good.ID).Broken != "" {
 		t.Errorf("got %+v", c.Entries)
 	}
-	p, err := x.PlanPrune(ctx, "shop", &config.Retention{Last: 1})
+	p, err := x.PlanPrune(ctx, Location{Job: "shop"}, &config.Retention{Last: 1})
 	must(t, err)
-	if n, err := x.Prune(ctx, "shop", p); n != 0 || err != nil {
+	if n, err := x.Prune(ctx, Location{Job: "shop"}, p); n != 0 || err != nil {
 		t.Errorf("deleted %d, %v", n, err)
 	}
 }
@@ -159,19 +159,19 @@ func TestPruneDeletesArchiveThenManifest(t *testing.T) {
 	x := newEnv(t)
 	old := x.backupAt(day(1))
 	x.backupAt(day(2))
-	p, err := x.PlanPrune(ctx, "shop", &config.Retention{Last: 1})
+	p, err := x.PlanPrune(ctx, Location{Job: "shop"}, &config.Retention{Last: 1})
 	must(t, err)
 	x.store.fail["delete "+shopDir+old.ID+".json"] = errors.New("network")
-	if n, err := x.Prune(ctx, "shop", p); err == nil || n != 0 {
+	if n, err := x.Prune(ctx, Location{Job: "shop"}, p); err == nil || n != 0 {
 		t.Errorf("got %d, %v", n, err)
 	}
 	if entry(t, x.list(), old.ID).Broken != "archive missing" {
 		t.Error("the half-deleted backup must show as broken")
 	}
 	x.store.fail = map[string]error{}
-	p, err = x.PlanPrune(ctx, "shop", nil)
+	p, err = x.PlanPrune(ctx, Location{Job: "shop"}, nil)
 	must(t, err)
-	if n, err := x.Prune(ctx, "shop", p); err != nil || n != 1 {
+	if n, err := x.Prune(ctx, Location{Job: "shop"}, p); err != nil || n != 1 {
 		t.Errorf("got %d, %v", n, err)
 	}
 	if len(x.list().Entries) != 1 {
@@ -182,15 +182,15 @@ func TestPruneDeletesArchiveThenManifest(t *testing.T) {
 func TestPruneRechecksUnderLock(t *testing.T) {
 	x := newEnv(t)
 	old, newest := x.backupAt(day(1)), x.backupAt(day(2))
-	p, err := x.PlanPrune(ctx, "shop", &config.Retention{Last: 1})
+	p, err := x.PlanPrune(ctx, Location{Job: "shop"}, &config.Retention{Last: 1})
 	must(t, err)
 	must(t, x.Pin(ctx, "shop", old.ID, true))
-	if n, err := x.Prune(ctx, "shop", p); err != nil || n != 0 {
+	if n, err := x.Prune(ctx, Location{Job: "shop"}, p); err != nil || n != 0 {
 		t.Errorf("got %d, %v", n, err)
 	}
 	must(t, x.Pin(ctx, "shop", old.ID, false))
 	delete(x.store.objects, shopDir+newest.Archive)
-	if n, err := x.Prune(ctx, "shop", p); err != nil || n != 0 {
+	if n, err := x.Prune(ctx, Location{Job: "shop"}, p); err != nil || n != 0 {
 		t.Errorf("the last good backup was deleted: %d, %v", n, err)
 	}
 }
@@ -199,13 +199,13 @@ func TestPruneRefusesOnAClone(t *testing.T) {
 	x := newEnv(t)
 	x.backupAt(day(1))
 	x.backupAt(day(2))
-	p, err := x.PlanPrune(ctx, "shop", &config.Retention{Last: 1})
+	p, err := x.PlanPrune(ctx, Location{Job: "shop"}, &config.Retention{Last: 1})
 	must(t, err)
 	old := machineID
 	machineID = func() string { return "clone" }
 	defer func() { machineID = old }()
 	x.change(func(c *config.Config, _ *config.Secrets) { c.Server.MachineID = "original" })
-	if n, err := x.Prune(ctx, "shop", p); err == nil || n != 0 {
+	if n, err := x.Prune(ctx, Location{Job: "shop"}, p); err == nil || n != 0 {
 		t.Errorf("got %d, %v", n, err)
 	}
 }
@@ -303,13 +303,13 @@ func TestPrunerAsksStorageOnce(t *testing.T) {
 	}
 	x.log.ops = nil
 	syncs := 0
-	p, err := x.Pruner(ctx, "shop")
+	p, err := x.Pruner(ctx, Location{Job: "shop"})
 	must(t, err)
 	syncs = len(x.log.ops)
 	for _, last := range []int{1, 2, 3} {
 		got, err := p.Plan(config.Retention{Last: last})
 		must(t, err)
-		plain, err := x.PlanPrune(ctx, "shop", &config.Retention{Last: last})
+		plain, err := x.PlanPrune(ctx, Location{Job: "shop"}, &config.Retention{Last: last})
 		must(t, err)
 		if !reflect.DeepEqual(got, plain) {
 			t.Errorf("last %d: got %+v, want %+v", last, got, plain)

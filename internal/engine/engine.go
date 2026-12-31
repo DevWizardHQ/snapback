@@ -31,7 +31,7 @@ type Engine struct {
 	OpenStorage func(config.Destination, config.S3Keys) (storage.Store, error)
 	Progress    func(Step)
 
-	prune func(ctx context.Context, c config.Config, sec config.Secrets, job string) (warning string, err error)
+	prune func(ctx context.Context, c config.Config, sec config.Secrets, l Location) (warning string, err error)
 }
 
 type Step struct {

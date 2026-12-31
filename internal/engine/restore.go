@@ -215,6 +215,10 @@ func (e *Engine) locate(ctx context.Context, c config.Config, sec config.Secrets
 		}
 		list, err := e.list(ctx, p)
 		if err != nil {
+			others := slices.DeleteFunc(slices.Clone(c.Jobs[p.Job].Destinations), func(n string) bool { return n == p.Destination })
+			if r.Location.Server == "" && len(others) > 0 {
+				err = fmt.Errorf("%w; this job also keeps its backups in: %s", err, strings.Join(others, ", "))
+			}
 			return nil, err
 		}
 		if b.zip {

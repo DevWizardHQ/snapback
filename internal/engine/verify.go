@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -82,7 +83,7 @@ func (e *Engine) fetchEntry(ctx context.Context, p place, entry Entry, dir strin
 		return "", fmt.Errorf("download: %w", err)
 	}
 	e.step("verify", entry.Archive)
-	sum, err := sha256File(part)
+	sum, err := hashFile(part, sha256.New())
 	if err != nil {
 		return "", err
 	}
@@ -103,13 +104,12 @@ func needSpace(dir string, need int64, what string) error {
 	return nil
 }
 
-func sha256File(path string) (string, error) {
+func hashFile(path string, h hash.Hash) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/crypt"
 	"github.com/DevWizardHQ/snapback/internal/dbdump"
 	"github.com/DevWizardHQ/snapback/internal/paths"
+	"github.com/DevWizardHQ/snapback/internal/retention"
 	"github.com/DevWizardHQ/snapback/internal/state"
 	"github.com/DevWizardHQ/snapback/internal/storage"
 )
@@ -395,4 +396,13 @@ func randomBytes(n int) []byte {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return b
+}
+
+func withCancel() (context.Context, context.CancelFunc) { return context.WithCancel(ctx) }
+
+func (x *env) plan() retention.Plan {
+	x.t.Helper()
+	p, err := x.PlanPrune(ctx, Location{Job: "shop"}, nil)
+	must(x.t, err)
+	return p
 }

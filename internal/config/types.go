@@ -59,8 +59,18 @@ type Job struct {
 	V1Prefix      string     `toml:"v1_prefix,omitempty"`
 	Encryption    Encryption `toml:"encryption"`
 	Retention     Retention  `toml:"retention"`
-	Since         time.Time  `toml:"since,omitempty"` // when it was last enabled or its schedule changed
-	Sources       []Source   `toml:"sources"`
+	// CopyRetention holds the rules of other destinations that differ from Retention.
+	CopyRetention map[string]Retention `toml:"copy_retention,omitempty"`
+	Since         time.Time            `toml:"since,omitempty"` // when it was last enabled or its schedule changed
+	Sources       []Source             `toml:"sources"`
+}
+
+// Rules are the retention rules for one of the job's destinations.
+func (j Job) Rules(destination string) Retention {
+	if r, ok := j.CopyRetention[destination]; ok {
+		return r
+	}
+	return j.Retention
 }
 
 type Encryption struct {
