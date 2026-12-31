@@ -23,6 +23,9 @@ import (
 
 var must = testkit.Must
 
+// backupSecret looks like a generated password, which is cheap to use.
+const backupSecret = "abcdef-ghjkmn-pqrstu-vwxyz2"
+
 // uiTest drives the real program without a terminal, and checks every picture it draws.
 type uiTest struct {
 	t       *testing.T
@@ -174,7 +177,7 @@ func newUI(t *testing.T, w *testkit.World, first ...func(*env) screen) *uiTest {
 	t.Helper()
 	m := newManager(t, w)
 	u := &uiTest{t: t, w: w, m: m, running: map[int]time.Time{}, shown: map[string]bool{}, end: make(chan error, 1),
-		secrets: []string{"db-secret", "s3-secret", "backup-secret", "admin-secret"}}
+		secrets: []string{"db-secret", "s3-secret", backupSecret, "admin-secret"}}
 	ctx, cancel := context.WithCancel(context.Background())
 	u.r = newRoot(ctx, m)
 	if len(first) > 0 {
@@ -330,7 +333,7 @@ func addJob(t *testing.T, w *testkit.World, m *manage.Manager, name string, chan
 			Encryption: config.Encryption{Mode: "password", Saved: true},
 			Sources: []config.Source{{Name: "db", Type: "mysql", Host: "localhost", User: "bob", Databases: []string{"shop"}},
 				{Name: "files", Type: "files", Paths: []string{w.Files}}}},
-		DBPasswords: map[string]string{"db": "db-secret"}, BackupPassword: "backup-secret",
+		DBPasswords: map[string]string{"db": "db-secret"}, BackupPassword: backupSecret,
 	}
 	if change != nil {
 		change(&ch)

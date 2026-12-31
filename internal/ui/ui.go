@@ -57,8 +57,14 @@ type (
 	replaceMsg struct{ s screen }
 	homeMsg    struct{}
 	question   struct {
-		text, yes string
+		text, yes string // without yes it is only a message, gone with the next key
 		then      tea.Cmd
+		busy      bool // keys wait
+	}
+	actedMsg struct {
+		text string
+		err  error
+		then tea.Cmd
 	}
 )
 
@@ -71,7 +77,18 @@ func home() tea.Cmd { return func() tea.Msg { return homeMsg{} } }
 
 // ask shows a question at the bottom of the present screen.
 func ask(text, yes string, then tea.Cmd) tea.Cmd {
-	return func() tea.Msg { return question{text, yes, then} }
+	return func() tea.Msg { return question{text: text, yes: yes, then: then} }
+}
+
+func tell(text string) tea.Cmd { return func() tea.Msg { return question{text: text} } }
+
+// act does something short while the keys wait. Then it goes on with then, or reads the present screen again.
+func act(u *env, doing string, f func(context.Context) (done string, err error), then tea.Cmd) tea.Cmd {
+	_, cmd := load(u.tasks, f)
+	return tea.Batch(func() tea.Msg { return question{text: doing, busy: true} }, func() tea.Msg {
+		got := cmd().(loaded[string])
+		return actedMsg{text: got.Value, err: got.Err, then: then}
+	})
 }
 
 func bind(k, help string) key.Binding {
@@ -153,6 +170,8 @@ func (r *root) Update(msg tea.Msg) (m tea.Model, cmd tea.Cmd) {
 	case question:
 		r.asking = &msg
 		return r, nil
+	case actedMsg:
+		return r, r.acted(msg)
 	case doneMsg:
 		r.asking = nil
 	case tea.KeyPressMsg:
@@ -169,8 +188,48 @@ func (r *root) Update(msg tea.Msg) (m tea.Model, cmd tea.Cmd) {
 	return r, cmd
 }
 
+func (r *root) acted(msg actedMsg) tea.Cmd {
+	r.asking = nil
+	text := msg.text
+	if msg.err != nil {
+		text = r.env.text(msg.err)
+	}
+	if text != "" {
+		r.env.m.Log.Write(text)
+	}
+	if msg.err != nil && !manage.Saved(msg.err) {
+		return tell(text)
+	}
+	cmd := msg.then
+	if cmd == nil {
+		cmd = r.enter()
+	}
+	if text == "" {
+		return cmd
+	}
+	return tea.Sequence(cmd, tell(text))
+}
+
+// text is an error as people may see it.
+func (u *env) text(err error) string {
+	if errors.Is(err, context.Canceled) && err.Error() == context.Canceled.Error() {
+		return "stopped"
+	}
+	return cleanLines(u.m.Eng.Redactor.String(err.Error()))
+}
+
 func (r *root) key(k string) (bool, tea.Cmd) {
+	if q := r.asking; q != nil && q.yes == "" && !q.busy {
+		r.asking = nil
+	}
 	if q := r.asking; q != nil {
+		if q.busy && k == "esc" {
+			r.env.tasks.cancelLoads()
+			return true, nil
+		}
+		if q.busy && k != "ctrl+c" {
+			return true, nil
+		}
 		switch k {
 		case "y", "Y":
 			r.asking = nil
@@ -260,7 +319,12 @@ func (r *root) footer() []string {
 	keys := r.top().Keys()
 	if q := r.asking; q != nil {
 		text := yellow.Render(wrap(cleanLines(q.text), r.width, " "))
-		return append(strings.Split(text, "\n"), footLines([]key.Binding{bind("y", q.yes), bind("n", "No")}, r.width)...)
+		if q.yes != "" {
+			keys = []key.Binding{bind("y", q.yes), bind("n", "No")}
+		} else if q.busy {
+			keys = []key.Binding{bind("esc", "Stop")}
+		}
+		return append(strings.Split(text, "\n"), footLines(keys, r.width)...)
 	}
 	return footLines(keys, r.width)
 }
