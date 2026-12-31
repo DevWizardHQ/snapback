@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,7 +26,7 @@ var (
 
 type mysql struct {
 	conn Conn
-	run  runner.Runner
+	run  *tools
 }
 
 func (m *mysql) tool(kind string) (string, error) {
@@ -46,6 +45,9 @@ func (m *mysql) tool(kind string) (string, error) {
 }
 
 func (m *mysql) Tools() error {
+	if err := m.run.ready(); err != nil {
+		return err
+	}
 	_, dumpErr := m.tool("dump")
 	_, clientErr := m.tool("client")
 	return errors.Join(dumpErr, clientErr)
@@ -55,30 +57,19 @@ func mysqlQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(s) + `"`
 }
 
-func (m *mysql) optionFile() (string, error) {
-	f, err := os.CreateTemp(m.conn.TempDir, ".snapback-my-*")
-	if err != nil {
-		return "", err
-	}
+func (m *mysql) options() string {
 	var b strings.Builder
 	b.WriteString("[client]\ndefault-character-set=utf8mb4\n")
 	if m.conn.Socket != "" {
 		fmt.Fprintf(&b, "socket=%s\n", mysqlQuote(m.conn.Socket))
-	} else {
+	} else if m.conn.Host != "" {
 		fmt.Fprintf(&b, "host=%s\n", mysqlQuote(m.conn.Host))
 	}
 	if m.conn.Port != 0 {
 		fmt.Fprintf(&b, "port=%d\n", m.conn.Port)
 	}
 	fmt.Fprintf(&b, "user=%s\npassword=%s\n", mysqlQuote(m.conn.User), mysqlQuote(m.conn.Password))
-	_, err = f.WriteString(b.String())
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = os.Remove(f.Name())
-	}
-	return f.Name(), err
+	return b.String()
 }
 
 func (m *mysql) exec(ctx context.Context, kind string, in io.Reader, out io.Writer, args ...string) error {
@@ -86,12 +77,7 @@ func (m *mysql) exec(ctx context.Context, kind string, in io.Reader, out io.Writ
 	if err != nil {
 		return err
 	}
-	file, err := m.optionFile()
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file)
-	return m.run.Run(ctx, runner.Cmd{Name: name, Args: append([]string{"--defaults-file=" + file}, args...), Stdin: in, Stdout: out})
+	return m.run.RunWithFile(ctx, runner.Cmd{Name: name, Args: args, Stdin: in, Stdout: out}, "--defaults-file=", m.options())
 }
 
 func (m *mysql) query(ctx context.Context, sql string) ([]string, error) {

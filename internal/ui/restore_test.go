@@ -225,14 +225,14 @@ func TestRestoreLocalFile(t *testing.T) {
 	}
 	u.paste(file).press("enter").wait("Password or private key").typeText("wrong").press("enter").wait("does not open this backup")
 	u.paste(backupSecret).press("enter").wait("[✓] shop", "all files").press("enter")
-	u.wait("What kind of database server?").press("enter").wait("Host").press("enter", "enter").typeText("bob").press("enter").typeText("db-secret").press("enter")
+	u.wait("How?", "On a database server…").press("enter").wait("What kind of database?").press("enter").wait("Host").press("enter", "enter").typeText("bob").press("enter").typeText("db-secret").press("enter")
 	u.wait("How?").never("another").press("enter").wait("shop").press("enter").wait("Start the restore?").press("enter").wait("✓ shop is restored")
 	u.data(map[string]string{"shop": "newer data"})
 }
 
 func TestRestoreToAnotherServer(t *testing.T) {
 	u := restoreUI(t)
-	toHow(u).press("end", "enter").wait("What kind of database server?").press("down", "enter").wait("Host").typeText("2").press("enter").typeText("5433").press("enter")
+	toHow(u).press("end", "up", "enter").wait("What kind of database?").press("down", "enter").wait("Host").typeText("2").press("enter").typeText("5433").press("enter")
 	u.typeText("admin").press("enter").typeText("admin-secret").press("enter").wait("How?").press("enter").wait("shop_restored").press("enter").wait("mariadb at localhost2").press("enter")
 	u.wait("✓ shop is restored as shop_restored")
 	if c := u.w.DB.Conn; c.Type != "mariadb" || c.Host != "localhost2" || c.Port != 5433 || c.User != "admin" {
@@ -277,7 +277,7 @@ func TestRestoreNothingThere(t *testing.T) {
 
 func TestRestoreForgetsOtherServer(t *testing.T) {
 	u := restoreUI(t)
-	toHow(u).press("end", "enter").wait("What kind of database server?").press("enter").wait("Host").press("enter", "enter")
+	toHow(u).press("end", "up", "enter").wait("What kind of database?").press("enter").wait("Host").press("enter", "enter")
 	delete(u.w.DB.Data, "shop")
 	u.typeText("admin").press("enter", "enter").wait("How?").never("Replace the present databases")
 	u.press("esc").wait("Host").press("esc").wait("What kind").press("esc").wait("How?", "On another database server", "Replace the present databases")

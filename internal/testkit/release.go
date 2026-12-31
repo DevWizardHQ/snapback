@@ -11,8 +11,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/DevWizardHQ/snapback/internal/config"
 )
 
 // GitHub serves releases whose program is a shell script.
@@ -25,7 +28,7 @@ type Release struct{ Version, Notes, Program string }
 
 // Program is a stand-in for a release of Snapback.
 func Program(version string) string {
-	return "#!/bin/sh\ncase $1 in self-check) echo ok " + version + " 1;; version) echo snapback " + version + ";; esac\n"
+	return "#!/bin/sh\ncase $1 in self-check) echo ok " + version + " " + strconv.Itoa(config.CurrentVersion) + ";; version) echo snapback " + version + ";; esac\n"
 }
 
 func NewGitHub(t *testing.T, releases ...Release) *GitHub {

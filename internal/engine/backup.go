@@ -379,7 +379,7 @@ func (b *backupRun) archive(ctx context.Context, lock crypt.Locker, dumps []dump
 			if err := os.Remove(d.file); err != nil {
 				return err
 			}
-			b.m.Databases = append(b.m.Databases, manifest.Item{Source: d.source.Name, Name: d.name, Size: size})
+			b.m.Databases = append(b.m.Databases, manifest.Item{Source: d.source.Name, Name: d.name, Size: size, Type: d.source.Type})
 		}
 		for _, s := range files {
 			ex, err := archive.NewExcluder(append(slices.Clone(s.Exclude), b.exclude...))

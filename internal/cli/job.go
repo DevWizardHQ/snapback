@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,16 +13,22 @@ import (
 
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/crypt"
+	"github.com/DevWizardHQ/snapback/internal/dbdump"
 	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/state"
 )
 
+var databaseTypes = strings.Join(config.DatabaseTypes, ", ")
+
 type jobFlags struct {
+	free                        bool // the source may have no password, so none is asked
 	cmd                         *cobra.Command
 	db, files                   config.Source
 	source, removeSource        string
 	dbSource                    string
 	noPassword, newPassword     bool
+	containerAccount            bool
+	found                       dbdump.Container
 	destination, schedule, mode string
 	publicKey                   string
 	retention                   config.Retention
@@ -33,14 +40,16 @@ func (f *jobFlags) add(c *cobra.Command) {
 	f.cmd = c
 	fl := c.Flags()
 	fl.StringVar(&f.source, "source", "", "name of the source these flags describe")
-	fl.StringVar(&f.db.Type, "type", "", "database type: mysql, mariadb or postgresql")
+	fl.StringVar(&f.db.Type, "type", "", "database type: "+databaseTypes)
+	fl.StringVar(&f.db.Container, "container", "", "Docker container the database runs in")
+	fl.BoolVar(&f.containerAccount, "container-account", false, "use the user and password from the container's own settings")
 	fl.StringVar(&f.db.Host, "host", "localhost", "database host")
 	fl.IntVar(&f.db.Port, "port", 0, "database port")
 	fl.StringVar(&f.db.Socket, "socket", "", "database socket")
 	fl.StringVar(&f.db.User, "user", "", "database user")
 	f.password = (&secretFlags{name: "password", what: "database password"}).add(c)
 	fl.BoolVar(&f.noPassword, "no-password", false, "the database account has no password")
-	fl.StringArrayVar(&f.db.Databases, "database", nil, "database to back up (repeatable)")
+	fl.StringArrayVar(&f.db.Databases, "database", nil, "database to back up; for sqlite the full path of its file (repeatable)")
 	fl.BoolVar(&f.db.All, "all-databases", false, "back up every database, also ones made later")
 	fl.StringArrayVar(&f.files.Paths, "path", nil, "file or folder to back up (repeatable)")
 	fl.StringArrayVar(&f.files.Exclude, "exclude", nil, "path or pattern to leave out (repeatable)")
@@ -59,6 +68,40 @@ func (f *jobFlags) add(c *cobra.Command) {
 	fl.IntVar(&f.retention.KeepAllDays, "keep-all-days", 0, "keep every backup of this many days")
 	fl.Int64Var(&f.retention.MaxSizeMB, "max-size-mb", 0, "delete the oldest above this size; 0 is no limit")
 	fl.BoolVar(&f.notifySuccess, "notify-success", false, "notify after good backups too")
+}
+
+// findContainer reads what the container says about itself.
+func (f *jobFlags) findContainer(ctx context.Context, a *app, old config.Job) error {
+	name := f.db.Container
+	for _, s := range old.Sources {
+		if name == "" && !f.changed("container") && s.Container != "" && (f.source == "" || f.source == s.Name) {
+			name = s.Container
+		}
+	}
+	if name == "" {
+		if f.containerAccount {
+			return usage("--container-account needs --container")
+		}
+		return nil
+	}
+	all, err := a.m.Containers(ctx)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(all, func(c dbdump.Container) bool { return c.Name == name })
+	switch {
+	case i >= 0:
+		f.found = all[i]
+	case f.containerAccount || f.db.Type == "":
+		return fmt.Errorf("no running database container is named %q", name)
+	}
+	if f.containerAccount && f.found.User+f.found.Password == "" {
+		return fmt.Errorf("the settings of container %s name no account; give --user and --password-file", name)
+	}
+	if f.db.Type == "" && len(old.Sources) == 0 {
+		f.db.Type = f.found.Type
+	}
+	return nil
 }
 
 func (f *jobFlags) changed(names ...string) bool {
@@ -171,6 +214,11 @@ func (a *app) jobSave(ctx context.Context, name string, f *jobFlags, isNew bool)
 	if !isNew {
 		ch.Base = &old
 	}
+	if f.changed("container", "container-account") {
+		if err := f.findContainer(ctx, a, old); err != nil {
+			return err
+		}
+	}
 	if err := f.applySources(&ch.Job); err != nil {
 		return err
 	}
@@ -221,7 +269,7 @@ func (a *app) saveJob(ctx context.Context, name string, ch change, isNew bool) e
 }
 
 var (
-	dbFlags   = []string{"type", "host", "port", "socket", "user", "database", "all-databases", "password-file", "password-stdin", "no-password"}
+	dbFlags   = []string{"type", "container", "container-account", "host", "port", "socket", "user", "database", "all-databases", "password-file", "password-stdin", "no-password"}
 	fileFlags = []string{"path", "exclude", "follow-symlinks"}
 )
 
@@ -242,13 +290,24 @@ func (f *jobFlags) applySources(j *config.Job) error {
 		if err != nil {
 			return err
 		}
-		if s.Type == "" && f.db.Type == "" {
-			return usage("a new database source needs --type mysql, mariadb or postgresql")
+		kind := cmp.Or(f.db.Type, f.found.Type, s.Type)
+		if kind == "" {
+			return usage("a new database source needs --type %s", databaseTypes)
 		}
-		if s.Type == "" {
-			s.Host = f.db.Host
+		if family(kind) != family(s.Type) {
+			if s.Type != "" && f.source == "" {
+				return usage("source %s is %s, not %s; use --source NEW_NAME to add another one, or --source %s to change this one", s.Name, s.Type, kind, s.Name)
+			}
+			*s = config.Source{Name: s.Name}
+			if kind != "sqlite" {
+				s.Host = f.db.Host
+			}
 		}
-		set(f, "type", &s.Type, f.db.Type)
+		s.Type = kind
+		if f.changed("container") {
+			s.Container = f.db.Container
+			s.Host, s.Port, s.Socket = "", 0, ""
+		}
 		set(f, "host", &s.Host, f.db.Host)
 		set(f, "port", &s.Port, f.db.Port)
 		set(f, "socket", &s.Socket, f.db.Socket)
@@ -259,6 +318,11 @@ func (f *jobFlags) applySources(j *config.Job) error {
 		if f.db.All {
 			s.Databases, s.All = nil, true
 		}
+		if f.containerAccount {
+			s.User = f.found.User
+		}
+		s.All = s.All || s.Type == "redis"
+		f.free = s.Type == "sqlite" || s.Type == "mongodb" && s.User == ""
 	}
 	if files {
 		s, err := f.pick(j, "files", true)
@@ -274,6 +338,13 @@ func (f *jobFlags) applySources(j *config.Job) error {
 		return usage("say what to back up: --type and --database for a database, --path for files")
 	}
 	return nil
+}
+
+func family(kind string) string {
+	if kind == "mariadb" {
+		return "mysql"
+	}
+	return kind
 }
 
 // pick finds the source the flags are about, or adds a new one.
@@ -339,7 +410,11 @@ func (a *app) sourcePassword(ctx context.Context, job string, f *jobFlags, ch *c
 	}
 	key := job + "/" + f.dbSource
 	_, saved := sec.Databases[key]
-	if f.noPassword {
+	if f.containerAccount {
+		ch.DBPasswords[f.dbSource] = f.found.Password
+		return nil
+	}
+	if f.noPassword || f.free && !saved && !f.password.given() {
 		ch.DBPasswords[f.dbSource] = ""
 		return nil
 	}

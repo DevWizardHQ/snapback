@@ -49,6 +49,11 @@ func TestValidate(t *testing.T) {
 		{"no destination", "destination", edit(func(j *Job) { j.Destinations = nil })},
 		{"two destinations", "one destination", edit(func(j *Job) { j.Destinations = []string{"main", "main"} })},
 		{"no databases", "databases", edit(func(j *Job) { j.Sources[0].Databases = nil })},
+		{"container name", "container", edit(func(j *Job) { j.Sources[0].Container = "-v" })},
+		{"part of redis", "as a whole", edit(func(j *Job) { j.Sources = []Source{{Name: "r", Type: "redis", Databases: []string{"0"}}} })},
+		{"sqlite without path", "full path", edit(func(j *Job) { j.Sources = []Source{{Name: "s", Type: "sqlite", Databases: []string{"x.db"}}} })},
+		{"all of sqlite", "full paths", edit(func(j *Job) { j.Sources = []Source{{Name: "s", Type: "sqlite", All: true}} })},
+		{"mongodb without databases", "databases", edit(func(j *Job) { j.Sources = []Source{{Name: "m", Type: "mongodb"}} })},
 		{"unknown source type", "type", edit(func(j *Job) { j.Sources[0].Type = "oracle" })},
 		{"duplicate source", "twice", edit(func(j *Job) { j.Sources = append(j.Sources, j.Sources[0]) })},
 		{"files without paths", "paths", edit(func(j *Job) { j.Sources = []Source{{Name: "f", Type: "files"}} })},
@@ -69,6 +74,21 @@ func TestValidate(t *testing.T) {
 				t.Errorf("got %v, want text %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestValidateNewKinds(t *testing.T) {
+	for _, s := range []Source{{Type: "redis", All: true}, {Type: "redis", All: true, Container: "cache-1"}, {Type: "sqlite", Databases: []string{"/srv/a b.db"}},
+		{Type: "mongodb", All: true, Host: "mongodb+srv://x"}} {
+		c := validConfig()
+		s.Name = "x"
+		for name, j := range c.Jobs {
+			j.Sources = []Source{s}
+			c.Jobs[name] = j
+		}
+		if err := c.Validate(); err != nil {
+			t.Errorf("%+v: %v", s, err)
+		}
 	}
 }
 

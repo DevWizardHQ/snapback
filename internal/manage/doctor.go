@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DevWizardHQ/snapback/internal/config"
+	"github.com/DevWizardHQ/snapback/internal/dbdump"
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manifest"
 	"github.com/DevWizardHQ/snapback/internal/schedule"
@@ -73,8 +74,12 @@ func (m *Manager) Doctor(ctx context.Context, found func(Finding)) {
 	var kinds []string
 	for _, j := range c.Jobs {
 		for _, s := range j.Sources {
-			if j.Enabled && !s.IsFiles() && !slices.Contains(kinds, s.Type) {
-				kinds = append(kinds, s.Type)
+			kind := s.Type
+			if s.Container != "" {
+				kind = dbdump.Docker
+			}
+			if j.Enabled && !s.IsFiles() && !slices.Contains(kinds, kind) {
+				kinds = append(kinds, kind)
 			}
 		}
 	}

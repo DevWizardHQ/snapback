@@ -26,10 +26,13 @@ var (
 
 type postgres struct {
 	conn Conn
-	run  runner.Runner
+	run  *tools
 }
 
 func (p *postgres) Tools() error {
+	if err := p.run.ready(); err != nil {
+		return err
+	}
 	for _, n := range []string{"pg_dump", "psql"} {
 		if p.run.Look(n) != nil {
 			return fmt.Errorf("%s is not installed; install the postgresql-client package", n)

@@ -17,7 +17,7 @@ import (
 
 func validConfig() Config {
 	return Config{
-		Version:      1,
+		Version:      CurrentVersion,
 		Server:       Server{Name: "web", ID: "a1b2c3"},
 		Destinations: map[string]Destination{"main": {Type: "s3", Provider: "AWS", Region: "us-east-1", Bucket: "b", Path: "p"}},
 		Jobs: map[string]Job{"shop": {
@@ -131,7 +131,7 @@ func TestLoadMissing(t *testing.T) {
 func TestLoadReportsUnknownKeyAndNewerVersion(t *testing.T) {
 	for text, want := range map[string]string{
 		"Version = 1\nColour = 'red'\n": "Colour",
-		"Version = 2\n":                 "created by a newer Snapback",
+		"Version = 99\n":                "created by a newer Snapback",
 	} {
 		s, p := newStore(t)
 		if err := p.Ensure(); err != nil {
@@ -184,7 +184,7 @@ func TestUpdateStartsEmptyAndPersists(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	c, _, _, err := s.Load()
-	if err != nil || c.Server.Name != "web" || c.Version != 1 {
+	if err != nil || c.Server.Name != "web" || c.Version != CurrentVersion {
 		t.Errorf("got %+v, %v", c, err)
 	}
 }

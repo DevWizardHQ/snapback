@@ -77,7 +77,7 @@ func lostServer(t *testing.T) (*uiTest, string) {
 	w.DB.Data = map[string]string{}
 	u := newUI(t, w).wait("Restore from a server that is gone").press("down", "enter").wait("New destination")
 	addDestination(u).wait(folder, "shop").press("enter").wait("✓ complete").press("enter").wait("[✓] shop").press("enter")
-	u.wait("What kind of database server?").press("enter").wait("Host").press("enter", "enter").typeText("bob").press("enter").typeText("db-secret").press("enter")
+	u.wait("How?", "On a database server…").press("enter").wait("What kind of database?").press("enter").wait("Host").press("enter", "enter").typeText("bob").press("enter").typeText("db-secret").press("enter")
 	u.wait("How?").press("enter").wait("Restore shop as").press("enter").wait("Start the restore?").press("enter").wait("needs its password")
 	u.paste(backupSecret).press("enter").wait("✓ shop is restored").press("enter").wait("Which backup?").press("esc")
 	u.wait("Is "+folder+" gone for good?", "y It is gone", "n No")

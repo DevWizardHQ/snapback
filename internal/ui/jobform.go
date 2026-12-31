@@ -31,6 +31,8 @@ type jobValues struct {
 	Job                config.Job
 
 	DB                          config.Source
+	Server                      dbKind
+	DBFiles                     []string // SQLite; the last one is empty
 	Host, Port, Password        string
 	Which                       string // some or all
 	Found                       []string
@@ -55,7 +57,8 @@ func readJob(u *env, name string, j config.Job) *jobForm {
 	p := readPlan(j.Schedule)
 	v := &jobValues{Name: name, Job: j, What: "database", Kind: p.Kind, Time: fmt.Sprintf("%02d:%02d", p.Hour, p.Minute), Custom: p.Custom,
 		WeekDay: "0", MonthDay: "1", Every: "6", Encrypt: j.Encryption.Mode, Paths: []string{""}, Excludes: []string{""}, Which: "some",
-		DB: config.Source{Type: "mysql"}, Host: "localhost"}
+		DBFiles: []string{""}, Host: "localhost"}
+	v.Server.set("mysql", "")
 	switch p.Kind {
 	case "weekly":
 		v.WeekDay = strconv.Itoa(p.Day)
@@ -94,8 +97,15 @@ func (f *jobForm) readSource(s config.Source) {
 		}
 		return
 	}
-	v.What, v.DB, v.Host = "database", s, s.Host
+	v.What, v.DB = "database", s
+	v.Server.set(s.Type, s.Container)
 	v.DB.Databases = slices.Clone(s.Databases)
+	if s.Type == "sqlite" {
+		v.DBFiles = append(slices.Clone(s.Databases), "")
+	}
+	if s.Host != "" {
+		v.Host = s.Host
+	}
 	if s.Socket != "" {
 		v.Host = s.Socket
 	}
@@ -154,6 +164,8 @@ func not(b func() bool) func() bool { return func() bool { return !b() } }
 func (f *jobForm) source() []page {
 	v := f.v
 	noDB, noFiles := not(f.database), not(f.files)
+	noServer := func() bool { return !f.database() || v.Server.is("sqlite") }
+	noChoice := func() bool { return noServer() || v.Server.is("redis") }
 	return []page{
 		{skip: func() bool { return !f.isNew }, fields: one(func() huh.Field {
 			options := []huh.Option[string]{huh.NewOption("Databases", "database"), huh.NewOption("Files and folders", "files")}
@@ -175,20 +187,29 @@ func (f *jobForm) source() []page {
 			}
 			return input("Name", "for this part of the job", &v.Source, newName(has))
 		})},
-		{title: "Database", skip: noDB, fields: one(func() huh.Field { return serverKind(&v.DB.Type) })},
-		clientPage(f.u, &v.DB.Type, noDB),
-		{title: "Database", skip: noDB, busy: "Connecting…", check: f.connect, fields: func() []huh.Field {
+		v.Server.page(f.u, noDB),
+		v.Server.containerPage(noDB, func(c dbdump.Container) { v.DB.User, v.Password = c.User, c.Password }),
+		clientPage(f.u, &v.Server.Client, noDB),
+		{title: "Database", skip: func() bool { return !f.database() || !v.Server.is("sqlite") }, busy: "Looking…", check: f.connect, fields: func() []huh.Field {
+			return entries(&v.DBFiles, "SQLite file", "its full path, such as /srv/app/data.db", func(s string) error {
+				if len(entered(v.DBFiles)) == 0 {
+					return errors.New("enter at least one")
+				}
+				return fullPath(s)
+			})
+		}, again: func() bool { return another(&v.DBFiles) }},
+		{title: "Database", skip: noServer, busy: "Connecting…", check: f.connect, info: v.Server.info, fields: func() []huh.Field {
 			about := "empty when the account has none"
 			if !f.isNew {
 				about = "leave empty to keep the saved one"
 			}
-			return connection(&v.Host, &v.Port, &v.DB.User, &v.Password, about)
+			return v.Server.fields(&v.Host, &v.Port, &v.DB.User, &v.Password, about)
 		}},
-		{title: "Database", skip: noDB, fields: one(func() huh.Field {
+		{title: "Database", skip: noChoice, fields: one(func() huh.Field {
 			return pick("Which databases?", plural(len(v.Found), "database")+" found", &v.Which, huh.NewOption("Only the ones I choose", "some"),
 				huh.NewOption("All, also ones made later", "all"))
 		})},
-		{title: "Database", skip: func() bool { return !f.database() || v.Which == "all" }, fields: one(func() huh.Field {
+		{title: "Database", skip: func() bool { return noChoice() || v.Which == "all" }, fields: one(func() huh.Field {
 			var options []huh.Option[string]
 			for _, name := range v.Found {
 				options = append(options, huh.NewOption(clean(name), name))
@@ -229,20 +250,6 @@ func (f *jobForm) source() []page {
 		{title: "Files", skip: noFiles, fields: one(func() huh.Field {
 			return pickBool("What about links?", &v.Follow, "Save the link itself", "Save what it points to")
 		})},
-	}
-}
-
-func serverKind(value *string) huh.Field {
-	return pick("What kind of database server?", "", value, huh.NewOption("MySQL", "mysql"), huh.NewOption("MariaDB", "mariadb"),
-		huh.NewOption("PostgreSQL", "postgresql"))
-}
-
-func connection(host, port, user, password *string, about string) []huh.Field {
-	return []huh.Field{
-		input("Host", "or the full path of a socket", host, required("the host")),
-		input("Port", "empty means the usual one", port, number(true, 65535)),
-		input("User", "", user, required("the user")),
-		secret("Password", about, password, nil),
 	}
 }
 
@@ -311,26 +318,35 @@ func toInt(s string) int {
 
 func (f *jobForm) connect() job {
 	db, u := f.dbSource(), f.u
-	conn := dbdump.Conn{Type: db.Type, Host: db.Host, Port: db.Port, Socket: db.Socket, User: db.User, Password: f.v.Password}
+	conn := f.v.Server.conn(f.v.Host, f.v.Port, db.User, f.v.Password)
+	conn.Known = db.Databases
 	if conn.Password == "" && !f.isNew {
 		_, sec, _, _ := u.m.Settings()
 		conn.Password = sec.Databases[f.v.Name+"/"+f.v.Source]
 	}
 	return func(ctx context.Context) (func(), error) {
 		names, err := u.m.Databases(ctx, conn)
+		for _, file := range conn.Known {
+			if err == nil && conn.Type == "sqlite" && !slices.Contains(names, file) {
+				err = errors.New(file + " does not exist, or cannot be read")
+			}
+		}
 		return func() { f.v.Found = names }, err
 	}
 }
 
 func (f *jobForm) dbSource() config.Source {
 	s := f.v.DB
-	s.Name, s.Port, s.All = f.v.Source, toInt(f.v.Port), f.v.Which == "all"
+	at := f.v.Server.conn(f.v.Host, f.v.Port, s.User, "")
+	s.Name, s.Type, s.Container, s.Host, s.Port, s.Socket, s.User = f.v.Source, at.Type, at.Container, at.Host, at.Port, at.Socket, at.User
+	s.All = f.v.Which == "all" || s.Type == "redis"
 	if s.Name == "" {
 		s.Name = "db"
 	}
-	s.User = strings.TrimSpace(s.User)
-	s.Host, s.Socket = hostOrSocket(f.v.Host)
 	s.Databases = slices.Clone(s.Databases)
+	if s.Type == "sqlite" {
+		s.Databases, s.All = entered(f.v.DBFiles), false
+	}
 	if s.All {
 		s.Databases = nil
 	}
@@ -585,10 +601,21 @@ func sourceText(s config.Source) string {
 		where = s.Socket
 	}
 	what := strings.Join(s.Databases, ", ")
-	if s.All {
+	switch {
+	case s.Type == "sqlite":
+		return clean(what + " (sqlite)")
+	case s.Type == "redis":
+		what = "everything"
+	case s.All:
 		what = "all databases"
 	}
-	return clean(what + " (" + s.Type + ", " + s.User + "@" + where + ")")
+	if s.Container != "" {
+		where = "container " + s.Container
+	}
+	if s.User != "" {
+		where = s.User + "@" + where
+	}
+	return clean(what + " (" + s.Type + ", " + where + ")")
 }
 
 // newJobParts lists the parts of a job, so that one can be changed alone.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,6 +42,7 @@ type RestoreRequest struct {
 
 type DBTarget struct {
 	Source, Database, As string
+	Folder               string // write the dump into this folder instead of loading it
 	Overwrite            bool
 	Conn                 *dbdump.Conn
 }
@@ -53,6 +56,7 @@ type RestoreResult struct {
 type DBResult struct {
 	Target      DBTarget
 	Err         error
+	File        string // what Folder got
 	SafetyFile  string
 	RolledBack  bool
 	RollbackErr error
@@ -89,13 +93,20 @@ func (r RestoreRequest) check() error {
 	}
 	seen := map[string]bool{}
 	for _, t := range r.Databases {
+		if t.Folder != "" {
+			continue
+		}
 		if t.As == "" {
 			t.As = t.Database
 		}
-		if seen[t.As] {
+		name := t.As
+		if t.Conn == nil && t.As == dbdump.RedisName {
+			name = t.Source + "/" + t.As // every Redis has the same name
+		}
+		if seen[name] {
 			return fmt.Errorf("two databases would be restored as %q", t.As)
 		}
-		seen[t.As] = true
+		seen[name] = true
 	}
 	return nil
 }
@@ -147,7 +158,9 @@ func (e *Engine) restore(ctx context.Context, c config.Config, sec config.Secret
 	var failed []error
 	for _, t := range targets {
 		d := DBResult{Target: t.DBTarget}
-		if d.Err = ctx.Err(); d.Err == nil {
+		if d.Err = ctx.Err(); d.Err == nil && t.Folder != "" {
+			d.File, d.Err = e.saveDump(t)
+		} else if d.Err == nil {
 			e.restoreDatabase(ctx, t, r.NoSafety, work, &d)
 		}
 		if d.Err != nil {
@@ -236,7 +249,7 @@ func (e *Engine) locate(ctx context.Context, c config.Config, sec config.Secrets
 		return nil, err
 	}
 	for _, d := range meta.Databases {
-		b.items = append(b.items, manifest.Item{Source: d.Source, Name: d.Name})
+		b.items = append(b.items, manifest.Item{Source: d.Source, Name: d.Name, Type: d.Type})
 	}
 	return b, nil
 }
@@ -322,11 +335,16 @@ func (e *Engine) targets(ctx context.Context, c config.Config, sec config.Secret
 		d.Source = found[0].Source
 		need += found[0].Size
 		t := &target{DBTarget: d, file: filepath.Join(work, "restore-"+strconv.Itoa(i)+".sql")}
+		if d.Folder != "" {
+			out = append(out, t)
+			continue
+		}
 		conn, err := e.targetConn(c, sec, r.Location.Job, d, work)
 		if err != nil {
 			return nil, err
 		}
 		t.kind = conn.Type
+		conn.Known = append(slices.Clone(conn.Known), t.As)
 		if t.driver, err = e.OpenDB(conn); err != nil {
 			return nil, err
 		}
@@ -416,6 +434,7 @@ func (e *Engine) extractDumps(ctx context.Context, b *contents, targets []*targe
 
 func (e *Engine) roles(ctx context.Context, targets []*target, create bool) error {
 	var all []string
+	targets = slices.DeleteFunc(slices.Clone(targets), func(t *target) bool { return t.Folder != "" })
 	for _, t := range targets {
 		if t.meta.Type != "" && family(t.meta.Type) != family(t.kind) {
 			return fmt.Errorf("%s is a %s backup and cannot be loaded into %s", runner.Clean(t.Database), t.meta.Type, t.kind)
@@ -444,6 +463,49 @@ func (e *Engine) roles(ctx context.Context, targets []*target, create bool) erro
 		}
 	}
 	return nil
+}
+
+var dumpExt = map[string]string{"mongodb": ".archive", "redis": ".rdb", "sqlite": ".db"}
+
+// saveDump gives the person the dump itself, in a file of its own.
+func (e *Engine) saveDump(t *target) (string, error) {
+	if err := os.MkdirAll(t.Folder, 0o700); err != nil {
+		return "", err
+	}
+	ext := dumpExt[t.meta.Type]
+	if ext == "" {
+		ext = ".sql"
+	}
+	base := strings.TrimSuffix(filepath.Base(t.Database), ext)
+	if base == "." || base == ".." || base == "/" {
+		base = "database"
+	}
+	e.step("files", t.Folder)
+	in, err := os.Open(t.file)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	var out *os.File
+	for n := 1; ; n++ {
+		name := base + ext
+		if n > 1 {
+			name = base + "-" + strconv.Itoa(n) + ext
+		}
+		out, err = os.OpenFile(filepath.Join(t.Folder, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
+	}
+	_, err = io.Copy(out, in)
+	if err = errors.Join(err, out.Close()); err != nil {
+		_ = os.Remove(out.Name())
+		return "", err
+	}
+	return out.Name(), nil
 }
 
 func family(kind string) string {
@@ -488,6 +550,7 @@ func (e *Engine) restoreDatabase(ctx context.Context, t *target, noSafety bool, 
 	}
 	d.Err = err
 	switch {
+	case errors.Is(err, dbdump.ErrUntouched):
 	case d.SafetyFile != "":
 		e.rollBack(ctx, t, d)
 	case created:

@@ -6,9 +6,9 @@
 
 **Encrypted backups of your databases and files, on storage you own, that you can really restore.**
 
-Snapback runs on your server, dumps MySQL, MariaDB and PostgreSQL, adds the folders you choose, encrypts everything, and
-uploads one file to any S3-compatible storage. One command brings it back: into a new database, over the old one, or on
-a completely new server.
+Snapback runs on your server, dumps MySQL, MariaDB, PostgreSQL, MongoDB, Redis and SQLite, on the server itself or in
+Docker, adds the folders you choose, encrypts everything, and uploads one file to any S3-compatible storage. One command
+brings it back: into a new database, over the old one, or on a completely new server.
 
 > [!NOTE]
 > Version 2 is a full rewrite. If you use version 1, read [Upgrading from v1](#upgrading-from-v1): your old backups can still
@@ -32,8 +32,8 @@ a completely new server.
 
 ## Contents
 
-[Install](#install) · [First backup](#first-backup) · [Restore](#restore) · [Retention](#retention) ·
-[Security](#security) · [Commands](#commands) · [Update and rollback](#update-and-rollback) ·
+[Install](#install) · [First backup](#first-backup) · [Restore](#restore) · [Databases](#databases) ·
+[Retention](#retention) · [Security](#security) · [Commands](#commands) · [Update and rollback](#update-and-rollback) ·
 [Upgrading from v1](#upgrading-from-v1) · [Not there yet](#not-there-yet)
 
 ## Install
@@ -232,7 +232,40 @@ age -d backup.tar.zst.age | zstd -d | tar -x              # password: age asks f
 age -d -i key.txt backup.tar.zst.age | zstd -d | tar -x   # private key, saved in key.txt
 ```
 
-You get SQL dumps in `databases/` and your files in `files/`.
+You get the dumps in `databases/` and your files in `files/`.
+
+## Databases
+
+| `--type` | What a backup is | Restore |
+|---|---|---|
+| `mysql`, `mariadb` | an SQL dump of each database, of one moment (InnoDB) | under any name |
+| `postgresql` | an SQL dump of each database, with owners and rights | under any name |
+| `mongodb` | a `mongodump` archive of each database | under any name |
+| `redis` | one snapshot of the whole server; also for Valkey | replaces everything in the server |
+| `sqlite` | a copy of each file, safe while programs use it | under any path |
+
+Snapback uses the database's own programs, such as `mysqldump` or `mongodump`. When one is missing, it says so and offers
+to install it on this server. Inside a container you install it yourself.
+
+- **Docker:** choose *One in a Docker container*, or give `--container NAME`. The programs inside the container are used, so
+  this server only needs `docker`. `--container-account` takes the user and password from the container's settings.
+- **MongoDB** needs the [Database Tools](https://www.mongodb.com/try/download/database-tools) and
+  [mongosh](https://www.mongodb.com/try/download/shell). For a cluster or Atlas give the whole address as the host, without the
+  account: `--host "mongodb+srv://cluster0.example.net/"`. Collections are read one after the other, so writes made during
+  the backup may be in one collection and not in another.
+- **Redis** is stopped for a moment during a restore, and started again with the old data when something goes wrong.
+  Snapback can do this for a container and, as root, for a systemd service on this server. For any other Redis, and for
+  clusters, restore the snapshot to a file.
+- **SQLite:** `--database` takes the full path of the file. Stop the programs that use it before you replace it.
+
+```bash
+sudo snapback job add shop --container shop-db --container-account --all-databases --schedule "0 2 * * *"
+sudo snapback job add cache --type redis --schedule "0 3 * * *"
+sudo snapback job add notes --type sqlite --database /srv/notes/data.db --schedule "0 4 * * *"
+
+# The dump itself, without a server
+sudo snapback restore cache --db redis --db-to /tmp/dump
+```
 
 ## Retention
 
@@ -333,7 +366,8 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `--to FOLDER` or `--in-place` | Where the files go. |
 | `--file FILE` | Restore from a local backup file. |
 | `--password-file`, `--key-file` | Backup password or private key, when it is not saved on this server. |
-| `--db-type`, `--db-host`, `--db-port`, `--db-socket`, `--db-user`, `--db-password-file` | Restore into this database server instead of the job's own. |
+| `--db-to FOLDER` | Write the databases as files into this folder. No server is needed or changed. |
+| `--db-type`, `--db-host`, `--db-port`, `--db-socket`, `--db-user`, `--db-password-file`, `--db-container` | Restore into this database server instead of the job's own. The others need `--db-type`. |
 | `--admin-user`, `--admin-password-file` | Database account for this restore only; never saved. |
 | `--create-roles` | Create missing PostgreSQL roles, without login. |
 | `--no-safety` | Do not keep a copy of a database before replacing it. |
@@ -354,7 +388,8 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 
 | Flag of `add` and `edit` | Meaning |
 |---|---|
-| `--type`, `--host`, `--port`, `--socket`, `--user` | The database server. |
+| `--type`, `--host`, `--port`, `--socket`, `--user` | The database server. The types are in [Databases](#databases). |
+| `--container NAME`, `--container-account` | The Docker container it runs in, and use the user and password from the container's own settings. |
 | `--password-file`, `--no-password` | Its password, or that it has none. |
 | `--database NAME`, `--all-databases` | What to back up from it. |
 | `--path`, `--exclude`, `--follow-symlinks` | Files to back up. |
@@ -502,7 +537,7 @@ sudo snapback prune main --v1 backup_2025-12-04_070152.zip
 
 ## Not there yet
 
-Planned for later versions: Docker, MongoDB, Redis, SQLite, more than one destination per job, automatic
+Planned for later versions: more than one destination per job, automatic
 restore tests, commands before and after a backup, and Telegram and email notifications.
 
 ## Community

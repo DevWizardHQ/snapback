@@ -42,6 +42,10 @@ type DBMeta struct {
 	Owner     string   `json:"owner,omitempty"`
 	Grants    []string `json:"grants,omitempty"`
 	Roles     []string `json:"roles,omitempty"`
+	// Mode, UID and GID belong to a SQLite file.
+	Mode uint32 `json:"mode,omitempty"`
+	UID  int    `json:"uid,omitempty"`
+	GID  int    `json:"gid,omitempty"`
 	// Settings holds [role or "", name, value] of ALTER DATABASE … SET, which a dump leaves out.
 	Settings [][3]string `json:"settings,omitempty"`
 }
