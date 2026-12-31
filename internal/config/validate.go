@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/mail"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -106,10 +107,43 @@ func (c Config) Validate() error {
 		if err := checkName("notification name", ch.Name); err != nil {
 			return err
 		}
-		switch ch.Type {
-		case "slack", "discord", "webhook":
-		default:
-			return fmt.Errorf("notification %s: unknown type %q", ch.Name, ch.Type)
+		if err := ch.validate(); err != nil {
+			return fmt.Errorf("notification %s: %w", ch.Name, err)
+		}
+	}
+	return nil
+}
+
+var chatRule = regexp.MustCompile(`^(-?[0-9]+|@[A-Za-z0-9_]+)$`)
+
+func (c Channel) validate() error {
+	switch c.Type {
+	case "slack", "discord", "webhook":
+		return nil
+	case "telegram":
+		if !chatRule.MatchString(c.Chat) {
+			return fmt.Errorf("chat %q: use the number of a chat, or @ and the name of a channel", c.Chat)
+		}
+		return nil
+	case "email":
+	default:
+		return fmt.Errorf("unknown type %q", c.Type)
+	}
+	switch {
+	case c.Host == "" || strings.ContainsAny(c.Host, " /\r\n\t@"):
+		return errors.New("enter the name of the mail server, such as smtp.example.com")
+	case c.Port < 0 || c.Port > 65535:
+		return errors.New("the port is a number up to 65535")
+	case !slices.Contains([]string{"starttls", "tls", "none"}, c.Security):
+		return fmt.Errorf("security %q: use starttls, tls or none", c.Security)
+	case c.Security == "none" && c.User != "" && !LocalHost(c.Host):
+		return errors.New("a password is only sent over an encrypted connection; use starttls or tls")
+	case len(c.To) == 0:
+		return errors.New("enter at least one receiver")
+	}
+	for _, a := range append([]string{c.From}, c.To...) {
+		if _, err := mail.ParseAddress(a); err != nil {
+			return fmt.Errorf("%q is not an email address", a)
 		}
 	}
 	return nil

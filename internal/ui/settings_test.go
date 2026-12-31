@@ -98,7 +98,7 @@ func TestAddWebhook(t *testing.T) {
 	u := shopUI(t)
 	u.secrets = append(u.secrets, hook.URL)
 	u.press("s", "down", "enter").wait("No notifications yet").press("n").wait("Name").typeText("ops").press("enter").wait("Slack")
-	u.press("down", "down", "enter").wait("Address").paste(hook.URL+"/token").press("enter").wait("ops", "n Add")
+	u.press("down", "down", "down", "down", "enter").wait("Address").paste(hook.URL+"/token").press("enter").wait("ops", "n Add")
 	if _, s := u.w.Settings(); sent.Load() != 1 || s.Webhooks["ops"] != hook.URL+"/token" {
 		t.Errorf("%d messages, %+v", sent.Load(), s.Webhooks)
 	}

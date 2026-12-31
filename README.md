@@ -34,7 +34,7 @@ brings it back: into a new database, over the old one, or on a completely new se
 
 [Install](#install) · [First backup](#first-backup) · [Restore](#restore) · [Databases](#databases) ·
 [Retention](#retention) · [Security](#security) · [Commands](#commands) · [Update and rollback](#update-and-rollback) ·
-[Upgrading from v1](#upgrading-from-v1) · [Not there yet](#not-there-yet)
+[Upgrading from v1](#upgrading-from-v1)
 
 ## Install
 
@@ -172,7 +172,7 @@ sudo snapback job add shop --type mysql --user backup --database shop --path /va
 sudo snapback backup shop
 sudo snapback list shop
 
-# 5. Hear about failures; it asks for the webhook address
+# 5. Hear about failures; it asks for the webhook address. Telegram and email work too
 sudo snapback notify add ops --type slack
 ```
 
@@ -483,7 +483,9 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `snapback destination add <name>` | Add or replace one, after testing it: `--bucket`, `--path`, and either `--access-key-id`, `--secret-key-file`, `--region`, `--provider`, `--endpoint`, or `--remote` for an rclone remote. |
 | `snapback destination remove <name>` | Forget one. Its backups stay there. |
 | `snapback notify list` | List channels. |
-| `snapback notify add <name>` | Add one, after a test message: `--type slack`, `discord` or `webhook`, and `--url-file`. |
+| `snapback notify add <name>` | Add one, after a test message. `--type slack`, `discord` or `webhook` with `--url-file`. |
+| `… --type telegram` | With `--chat` and `--token-file`. Make a bot with @BotFather, then write to it or add it to your group. |
+| `… --type email` | With `--host`, `--from` and `--to` (repeatable). `--user` and `--password-file` to sign in, `--security starttls` (default), `tls` or `none`, and `--port`. |
 | `snapback notify remove <name>` | Remove one. |
 | `snapback test [job]` | Check storage, databases and files. |
 
@@ -602,11 +604,6 @@ sudo snapback prune main --v1 backup_2025-12-04_070152.zip
 ```
 
 `backup-db`, `backup-files`, `cleanup` and `cron` still work and print their new name.
-
-## Not there yet
-
-Planned for later versions: more than one destination per job, automatic
-restore tests, commands before and after a backup, and Telegram and email notifications.
 
 ## Community
 

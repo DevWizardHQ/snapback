@@ -168,7 +168,28 @@ func DefaultRetention() Retention {
 type Channel struct {
 	Name string `toml:"name"`
 	Type string `toml:"type"`
+	// Chat belongs to Telegram, and the rest to email. The bot token or password is in the secrets.
+	Chat     string   `toml:"chat,omitempty"`
+	Host     string   `toml:"host,omitempty"`
+	Port     int      `toml:"port,omitempty"`
+	Security string   `toml:"security,omitempty"` // starttls, tls or none
+	User     string   `toml:"user,omitempty"`
+	From     string   `toml:"from,omitempty"`
+	To       []string `toml:"to,omitempty"`
 }
+
+// ChannelTypes are the ways to send a message.
+var ChannelTypes = []string{"slack", "discord", "telegram", "email", "webhook"}
+
+// MailPort is the usual port of the security chosen, unless one is given.
+func (c Channel) MailPort() int {
+	return cmp.Or(c.Port, map[string]int{"tls": 465, "starttls": 587, "none": 25}[c.Security])
+}
+
+// Where says to whom a channel sends, as far as that is no secret.
+func (c Channel) Where() string { return cmp.Or(strings.Join(c.To, ", "), c.Chat) }
+
+func LocalHost(name string) bool { return name == "localhost" || name == "127.0.0.1" || name == "::1" }
 
 type Secrets struct {
 	SafetyKey string              `toml:"safety_key,omitempty"`

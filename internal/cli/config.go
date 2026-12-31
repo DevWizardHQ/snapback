@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/engine"
@@ -113,21 +115,57 @@ func (a *app) destinationAdd(ctx context.Context, name string, d config.Destinat
 }
 
 func (a *app) notifyCmd() *cobra.Command {
-	var kind string
-	address := &secretFlags{name: "url", what: "webhook address"}
+	var ch config.Channel
+	secrets := map[string]*secretFlags{
+		"url":      {name: "url", what: "webhook address"},
+		"token":    {name: "token", what: "bot token"},
+		"password": {name: "password", what: "mail password"},
+	}
 	add := &cobra.Command{Use: "add <name>", Short: "Add a channel, after sending a test message", Args: cobra.ExactArgs(1)}
-	add.Flags().StringVar(&kind, "type", "", "slack, discord or webhook")
-	address.add(add)
+	fl := add.Flags()
+	fl.StringVar(&ch.Type, "type", "", strings.Join(config.ChannelTypes, ", "))
+	fl.StringVar(&ch.Chat, "chat", "", "telegram: number of the chat, or @name of a channel")
+	fl.StringVar(&ch.Host, "host", "", "email: mail server, such as smtp.example.com")
+	fl.IntVar(&ch.Port, "port", 0, "email: port; 0 is the usual one")
+	fl.StringVar(&ch.Security, "security", "starttls", "email: starttls, tls or none")
+	fl.StringVar(&ch.User, "user", "", "email: user to sign in with; empty when none is needed")
+	fl.StringVar(&ch.From, "from", "", "email: address of the sender")
+	fl.StringArrayVar(&ch.To, "to", nil, "email: address of a receiver (repeatable)")
+	for _, name := range []string{"url", "token", "password"} {
+		secrets[name].add(add)
+	}
 	add.RunE = func(c *cobra.Command, args []string) error {
-		ch := config.Channel{Name: args[0], Type: kind}
+		ch.Name = args[0]
+		what, own := "url", []string{"type"}
+		switch ch.Type {
+		case "telegram":
+			what, own = "token", append(own, "chat")
+		case "email":
+			what, own = "password", append(own, "host", "port", "security", "user", "from", "to")
+		}
+		if ch.Type != "email" {
+			ch.Security = ""
+		}
+		var wrong error
+		c.Flags().Visit(func(f *pflag.Flag) {
+			if !slices.Contains(own, f.Name) && f.Name != what+"-file" && f.Name != what+"-stdin" {
+				wrong = usage("--%s does not go with --type %s", f.Name, ch.Type)
+			}
+		})
 		if err := (config.Config{Notify: []config.Channel{ch}}).Validate(); err != nil {
 			return usage("%v", err)
 		}
-		text, err := address.get(c.Context(), a)
-		if err != nil {
-			return err
+		if wrong != nil {
+			return wrong
 		}
-		err = a.m.SaveChannel(c.Context(), ch, text)
+		text := ""
+		if ch.Type != "email" || ch.User != "" {
+			var err error
+			if text, err = secrets[what].get(c.Context(), a); err != nil {
+				return err
+			}
+		}
+		err := a.m.SaveChannel(c.Context(), ch, text)
 		if err == nil {
 			a.say("Notification %s is saved; a test message was sent", ch.Name)
 		}
@@ -136,7 +174,7 @@ func (a *app) notifyCmd() *cobra.Command {
 	list := &cobra.Command{Use: "list", Short: "List channels", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
 		c, _, err := a.settings()
 		for _, ch := range c.Notify {
-			fmt.Fprintf(a.out, "%s  %s\n", ch.Name, ch.Type)
+			fmt.Fprintln(a.out, strings.TrimSpace(ch.Name+"  "+ch.Type+"  "+ch.Where()))
 		}
 		return err
 	}}
