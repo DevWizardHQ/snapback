@@ -21,6 +21,9 @@ import (
 
 const listLimit = 2 << 20
 
+// What follows in the text of a release is for people who have no Snapback yet. See .goreleaser.yaml.
+const installMark = "<!-- install -->"
+
 // The install tests build programs that ask a local server instead.
 var (
 	api  = "https://api.github.com/repos/DevWizardHQ/snapback"
@@ -100,7 +103,8 @@ func (c *Client) Newest(ctx context.Context, current string) (*Release, error) {
 	slices.SortFunc(list, func(a, b answer) int { return cmp.Or(semver.Compare(b.Tag, a.Tag), strings.Compare(a.Tag, b.Tag)) })
 	var notes []string
 	for _, r := range list {
-		notes = append(notes, r.Tag[1:], strings.TrimSpace(strings.ReplaceAll(r.Body, "\r\n", "\n")))
+		body, _, _ := strings.Cut(r.Body, installMark)
+		notes = append(notes, r.Tag[1:], strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n")))
 	}
 	return &Release{Version: list[0].Tag[1:], Notes: strings.Join(notes, "\n\n"), Published: list[0].Published}, nil
 }

@@ -11,8 +11,23 @@ import (
 	"time"
 
 	"github.com/DevWizardHQ/snapback/internal/config"
+	"github.com/DevWizardHQ/snapback/internal/paths"
 	"github.com/DevWizardHQ/snapback/internal/runner"
 )
+
+func TestRootWithoutCronFolder(t *testing.T) {
+	old := cronFile
+	defer func() { cronFile = old }()
+	cronFile = filepath.Join(t.TempDir(), "cron.d", "snapback")
+	r := &crontab{}
+	jobs := map[string]config.Job{"shop": {Enabled: true, Schedule: "0 2 * * *"}}
+	if err := Install(context.Background(), paths.Paths{Root: true}, jobs, "/b/snapback", r); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.content, "0 2 * * * /b/snapback backup shop --scheduled") {
+		t.Errorf("crontab:\n%s", r.content)
+	}
+}
 
 type crontab struct {
 	content string

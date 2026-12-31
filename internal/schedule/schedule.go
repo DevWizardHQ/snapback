@@ -9,8 +9,8 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -38,8 +38,11 @@ func Overdue(spec string, lastSuccess, now time.Time) bool {
 }
 
 func Install(ctx context.Context, p paths.Paths, jobs map[string]config.Job, binary string, r runner.Runner) error {
-	if p.Root && runtime.GOOS == "linux" {
-		return installFile(jobs, binary)
+	if p.Root {
+		// Alpine and macOS have no cron.d, only crontabs.
+		if st, err := os.Stat(filepath.Dir(cronFile)); err == nil && st.IsDir() {
+			return installFile(jobs, binary)
+		}
 	}
 	return installCrontab(ctx, jobs, binary, r)
 }

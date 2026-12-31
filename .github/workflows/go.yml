@@ -6,6 +6,7 @@ on:
   pull_request:
     branches: [main, v2]
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -81,6 +82,21 @@ jobs:
       - name: Test
         run: SNAPBACK_TEST_S3=http://snapback:snapback-secret@127.0.0.1:9000 go test ./internal/storage -run TestRealRclone -v
 
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-go
+        with:
+          cache: install
+      - name: Lint the scripts
+        run: shellcheck scripts/install.sh test/install/run.sh test/install/lifecycle.sh
+      - name: Install script
+        run: go test -tags integration ./test/install
+      - name: Install, update, go back and uninstall on real systems
+        run: test/install/run.sh
+
   integration:
     strategy:
       fail-fast: false
@@ -149,7 +165,7 @@ jobs:
         run: |
           export "${{ matrix.var }}"
           export SNAPBACK_TEST_S3=http://snapback:snapback-secret@127.0.0.1:9000
-          go test -tags integration ./internal/dbdump ./internal/storage ./test/...
+          go test -tags integration ./internal/dbdump ./internal/storage ./test/e2e
       - name: Server log
         if: failure()
         run: |

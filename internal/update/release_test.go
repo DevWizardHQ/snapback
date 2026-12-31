@@ -126,3 +126,13 @@ func TestOwnBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallTextIsLeftOut(t *testing.T) {
+	g := testkit.NewGitHub(t, testkit.Release{Version: "2.0.1", Notes: "* better\n\n<!-- install -->\n## Install"})
+	c := New()
+	c.API = g.URL
+	r, err := c.Newest(context.Background(), "2.0.0")
+	if err != nil || r == nil || r.Notes != "2.0.1\n\n* better" {
+		t.Errorf("got %+v, %v", r, err)
+	}
+}

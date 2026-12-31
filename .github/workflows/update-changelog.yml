@@ -39,7 +39,7 @@ jobs:
           {
             echo "date=$(gh release view "$TAG" --json publishedAt --jq '.publishedAt[:10]')"
             echo "notes<<$end"
-            gh release view "$TAG" --json body --jq .body
+            gh release view "$TAG" --json body --jq .body | sed '/<!-- install -->/,$d'
             echo "$end"
           } >> "$GITHUB_OUTPUT"
 
