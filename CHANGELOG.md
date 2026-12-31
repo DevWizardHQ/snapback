@@ -2,6 +2,32 @@
 
 All notable changes to Snapback will be documented in this file.
 
+## v2.1.0 - 2026-12-31
+
+**New: `snapback doctor`.** It looks at everything a backup needs and shows the command that fixes each problem. In the interface, press `d`.
+
+It checks:
+
+- the settings, and that only their owner can read them
+- rclone, cron and the database programs
+- that cron starts what the settings say
+- backups that failed or were missed, and jobs that are disabled
+- the connection to storage and databases, and the files to back up
+- free disk space, also of the work folder
+- whether a newer version exists
+
+The exit code is 1 when something is wrong, so a monitor can run it.
+
+### Changelog
+
+#### Features
+
+* 6fff5dd: feat: doctor finds what is wrong with a server's backups (@iqbalhasandev)
+
+#### Fixes
+
+* 9c740c4: fix: doctor gives no false alarms during long runs, for disabled jobs and for chosen parts (@iqbalhasandev)
+
 ## v2.0.1 - 2026-12-31
 
 On a very busy server, Snapback no longer says that rclone has to be installed again when it only answers slowly.
