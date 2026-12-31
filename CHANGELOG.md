@@ -2,6 +2,41 @@
 
 All notable changes to Snapback will be documented in this file.
 
+## v2.3.0 - 2026-12-31
+
+Copies in more places, backups that prove themselves, and more ways to hear about failures.
+
+- **More than one destination per job:** every backup is copied to each extra destination, and each can keep backups by
+  its own rules. When a copy fails, you are told, and the backup itself is kept.
+- **Automatic restore tests:** on a schedule, the newest backup is loaded into databases of its own, checked and removed
+  again, on the same server or on one only for tests. Start one yourself with `snapback restore-test JOB`.
+- **Commands before and after a backup,** and one for when it fails.
+- **Telegram and email notifications,** next to Slack, Discord and webhooks.
+- `snapback doctor` and the first screen also show failed copies and restore tests.
+
+**Also fixed:** restoring a MySQL or MariaDB backup under a new name could change the character set of the original database
+for a moment, or fail when the original was gone, when that database had routines or triggers older than its present
+character set. Tables and data were not touched. This was so in 2.0 to 2.2.
+
+An older version cannot read the settings after this version has saved them. `snapback rollback` puts them back too.
+
+### Changelog
+
+#### Features
+
+* 3363a6e: feat: keep copies of a backup in other destinations (@iqbalhasandev)
+* a501379: feat: run commands before and after a backup (@iqbalhasandev)
+* bbbbd17: feat: test by itself whether backups can be restored (@iqbalhasandev)
+* 02f78f8: feat: send notifications to Telegram and by email (@iqbalhasandev)
+
+#### Fixes
+
+* 23c0551: fix: keep restore tests and copies away from the live data (@iqbalhasandev)
+
+#### Other changes
+
+* 5dc30bd: wip: copies in other destinations (@iqbalhasandev)
+
 ## v2.2.0 - 2026-12-31
 
 Back up more kinds of databases.
