@@ -15,7 +15,6 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/manifest"
-	"github.com/DevWizardHQ/snapback/internal/schedule"
 )
 
 var refresh = 30 * time.Second
@@ -113,11 +112,6 @@ func unproven(s manage.Status) string {
 	return "password not confirmed"
 }
 
-// silent tells whether the schedule itself does not run, rather than the runs fail.
-func silent(s manage.Status, now time.Time) bool {
-	return s.Overdue && (s.Last == nil || s.Last.Result == manifest.Complete || schedule.Overdue(s.Job.Schedule, s.Last.Started, now))
-}
-
 func (d *dashboard) last(s manage.Status) string {
 	now := d.u.now()
 	switch {
@@ -125,9 +119,9 @@ func (d *dashboard) last(s manage.Status) string {
 		return off(unproven(s))
 	case !s.Job.Enabled:
 		return off("disabled")
-	case silent(s, now) && s.Good == nil:
+	case s.Silent(now) && s.Good == nil:
 		return warn("overdue, no backup yet")
-	case silent(s, now):
+	case s.Silent(now):
 		return warn("overdue, last " + when(s.Good.Started, now))
 	case s.Last == nil:
 		return faint.Render("never")
@@ -314,7 +308,7 @@ func (d *dashboard) problem() string {
 	case !s.Job.Enabled && !s.Job.Encryption.Saved:
 		out = append(out, "the job waits until you confirm that its password or key is saved: press e")
 	case !s.Job.Enabled:
-	case silent(*s, d.u.now()):
+	case s.Silent(d.u.now()):
 		out = append(out, "the schedule did not run; check that cron is running on this server")
 	case s.Last == nil:
 	case s.Last.Result == manifest.Partial:

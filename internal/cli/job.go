@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -480,8 +479,6 @@ func (a *app) jobRemove(ctx context.Context, name string, yes bool) error {
 }
 
 func (a *app) runChecks(ctx context.Context, job string, always bool) bool {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
 	good := true
 	for _, c := range a.eng.TestJob(ctx, job) {
 		if c.Err != nil {

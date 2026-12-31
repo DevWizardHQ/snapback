@@ -3,10 +3,15 @@ package manage
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/DevWizardHQ/snapback/internal/config"
+	"github.com/DevWizardHQ/snapback/internal/engine"
+	"github.com/DevWizardHQ/snapback/internal/manifest"
+	"github.com/DevWizardHQ/snapback/internal/state"
 	"github.com/DevWizardHQ/snapback/internal/testkit"
 )
 
@@ -64,10 +69,35 @@ func TestDoctorFinds(t *testing.T) {
 		"a failed backup":    {func(t *testing.T, w *testkit.World, _ *Manager) { ran(t, w, "failed", noon.Add(-time.Hour)) }, Bad, "job shop", "failed", "snapback logs"},
 		"a disabled job":     {func(t *testing.T, _ *testkit.World, m *Manager) { must(t, m.DisableJob(context.Background(), "shop")) }, Warning, "job shop", "disabled", "snapback job enable shop"},
 		"storage that fails": {func(_ *testing.T, w *testkit.World, _ *Manager) { w.BreakStorage(errors.New("access denied")) }, Bad, "destination main", "access denied", ""},
-		"a full disk":        {func(t *testing.T, w *testkit.World, _ *Manager) { diskSpace(t, 100<<20) }, Bad, "disk", "100.0 MB", ""},
+		"a full disk":        {func(t *testing.T, w *testkit.World, _ *Manager) { diskSpace(t, 100<<20) }, Warning, "disk", "100.0 MB", ""},
 		"no job": {func(t *testing.T, _ *testkit.World, m *Manager) {
 			must(t, m.RemoveJob(context.Background(), "shop"))
-		}, Warning, "jobs", "no job", "snapback job add"},
+		}, Warning, "jobs", "no job", "snapback job add --help"},
+		"a stopped cron behind an old failure": {func(t *testing.T, w *testkit.World, m *Manager) {
+			ran(t, w, "failed", noon.Add(-time.Hour))
+			m.Eng.Now = func() time.Time { return noon.AddDate(0, 0, 21) }
+		}, Bad, "job shop", "cron service", "snapback backup shop"},
+		"a long run": {func(t *testing.T, w *testkit.World, m *Manager) {
+			m.Eng.Now = func() time.Time { return noon.AddDate(0, 0, 3) }
+			unlock, err := state.Lock(context.Background(), w.Paths(), nil)
+			must(t, err)
+			t.Cleanup(unlock)
+		}, Fine, "job shop", "running now", ""},
+		"a full work folder": {func(t *testing.T, w *testkit.World, m *Manager) {
+			work := t.TempDir()
+			must(t, m.Eng.Store.Update(func(c *config.Config, _ *config.Secrets) error {
+				c.WorkDir = filepath.Join(work, "deep", "er")
+				return nil
+			}))
+			old := freeBytes
+			freeBytes = func(p string) (int64, error) {
+				if p == work {
+					return 1 << 20, nil
+				}
+				return 1 << 40, nil
+			}
+			t.Cleanup(func() { freeBytes = old })
+		}, Warning, "disk", "1.0 MB", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, m := healthy(t)
@@ -75,6 +105,26 @@ func TestDoctorFinds(t *testing.T) {
 			finds(t, doctor(m), c.level, c.what, c.detail, c.fix)
 		})
 	}
+}
+
+func TestDoctorLeavesDisabledJobsAlone(t *testing.T) {
+	w, m := healthy(t)
+	must(t, m.DisableJob(context.Background(), "shop"))
+	w.DB.Fail["ping"] = errors.New("no server")
+	w.BreakStorage(errors.New("no storage"))
+	w.Run.Lack("mysql", "mariadb")
+	for _, f := range doctor(m) {
+		if f.Level == Bad {
+			t.Errorf("got %+v", f)
+		}
+	}
+}
+
+func TestDoctorAcceptsChosenParts(t *testing.T) {
+	w, m := healthy(t)
+	must(t, state.Record(w.Paths(), state.Run{Job: "shop", Result: "partial", Started: noon.Add(-time.Hour),
+		Missing: []manifest.Failure{{Source: "files", Name: "all", Reason: engine.NotSelected}}}))
+	finds(t, doctor(m), Fine, "job shop", "complete", "")
 }
 
 func diskSpace(t *testing.T, n int64) {

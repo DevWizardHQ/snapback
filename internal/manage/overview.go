@@ -1,9 +1,11 @@
 package manage
 
 import (
+	"slices"
 	"time"
 
 	"github.com/DevWizardHQ/snapback/internal/config"
+	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manifest"
 	"github.com/DevWizardHQ/snapback/internal/schedule"
 	"github.com/DevWizardHQ/snapback/internal/state"
@@ -16,6 +18,17 @@ type Status struct {
 	Good    *state.Run // newest complete one
 	Next    time.Time  // zero without a schedule or when disabled
 	Overdue bool
+}
+
+// Silent tells whether the schedule itself does not run, rather than the runs fail.
+func (s Status) Silent(now time.Time) bool {
+	return s.Overdue && (s.Last == nil || s.Last.Result == manifest.Complete || schedule.Overdue(s.Job.Schedule, s.Last.Started, now))
+}
+
+// chosen tells whether the last run misses only what the person left out.
+func (s Status) chosen() bool {
+	return s.Last != nil && s.Last.Result == manifest.Partial &&
+		!slices.ContainsFunc(s.Last.Missing, func(f manifest.Failure) bool { return f.Reason != engine.NotSelected })
 }
 
 const allRuns = 1 << 20

@@ -59,7 +59,7 @@ func (a *app) doctorCmd() *cobra.Command {
 			return fmt.Errorf("doctor found problems: %d", n)
 		}
 		if n := count[manage.Warning]; n > 0 {
-			fmt.Fprintln(a.out, "Backups work. Worth a look:", n)
+			fmt.Fprintln(a.out, "No errors. Worth a look:", n)
 			return nil
 		}
 		fmt.Fprintln(a.out, "Everything is in order")
