@@ -333,3 +333,25 @@ func TestUIMemory(t *testing.T) {
 		t.Errorf("backup used %d MB, more than %d", peak, limitMB)
 	}
 }
+
+func TestUIInstallsMissingTool(t *testing.T) {
+	m := &machine{t: t, storage: t.TempDir()}
+	m.freshHome()
+	rclone := filepath.Join(m.bin, "rclone")
+	write(t, rclone, "#!/bin/sh\necho rclone v1.50.0\n", 0o755)
+	write(t, filepath.Join(m.bin, "sudo"), "#!/bin/sh\nexec \"$@\"\n", 0o755)
+	write(t, filepath.Join(m.bin, "unzip"), "#!/bin/sh\n", 0o755)
+	write(t, filepath.Join(m.bin, "curl"), "#!/bin/sh\necho 'echo no space left; exit 3'\n", 0o755)
+	u := m.ui().wait("rclone 1.50.0 is too old", "curl -fsSL https://rclone.org/install.sh | sudo bash")
+	u.keys("i").wait("Run this command now?").keys("y").wait("no space left", "Press enter to go back").keys(enter)
+	u.wait("The installation did not work", "What is this server?")
+	write(t, filepath.Join(m.bin, "curl"), "#!/bin/sh\necho \"echo '#!/bin/sh' > '"+rclone+"'; echo 'echo rclone v1.99.0' >> '"+rclone+"'\"\n", 0o755)
+	u.keys("i").wait("Run this command now?").keys("y")
+	for end := time.Now().Add(20 * time.Second); strings.Contains(u.text(), "too old") || !strings.Contains(u.text(), "What is this server?"); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the screen is:\n%s", u.text())
+		}
+	}
+	u.keys(down, enter).wait("such as main or offsite")
+	_ = u.c.Process.Kill()
+}
