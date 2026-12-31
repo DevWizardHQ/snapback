@@ -2,6 +2,34 @@
 
 All notable changes to Snapback will be documented in this file.
 
+## v2.2.0 - 2026-12-31
+
+Back up more kinds of databases.
+
+- **Docker:** back up and restore databases that run in containers. Choose the container in the interface, or use
+  `--container NAME`; `--container-account` takes the account from the container's settings.
+- **MongoDB:** each database is saved with `mongodump`, and can be restored under a new name.
+- **Redis and Valkey:** one snapshot of the whole server. A restore stops Redis for a moment and puts the old data back
+  when something goes wrong.
+- **SQLite:** a consistent copy of each file, also while programs write to it.
+- `restore --db-to FOLDER` writes a database as a file, without a server.
+- `restore` now names the server it writes to, and refuses `--db-host` and the like without `--db-type`. Before, those
+  were ignored and the job's own server was used.
+- `job edit` no longer turns one kind of database source into another without `--source`.
+- The update check also works when the GitHub API limit of your address is used up.
+
+An older version cannot read the settings after this version has saved them. `snapback rollback` puts them back too.
+
+### Changelog
+
+#### Features
+
+* 5788e0c: feat: back up MongoDB, Redis, SQLite and databases in Docker containers (@iqbalhasandev)
+
+#### Fixes
+
+* e2ff389: fix: keep restores and edits away from the wrong database (@iqbalhasandev)
+
 ## v2.1.0 - 2026-12-31
 
 **New: `snapback doctor`.** It looks at everything a backup needs and shows the command that fixes each problem. In the interface, press `d`.
