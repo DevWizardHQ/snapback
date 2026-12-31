@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -587,4 +588,40 @@ func TestKillDuringBackup(t *testing.T) {
 			t.Errorf("left behind: %v", left)
 		}
 	})
+}
+
+func peakMB(c *exec.Cmd) int64 {
+	kb := c.ProcessState.SysUsage().(*syscall.Rusage).Maxrss
+	if runtime.GOOS == "darwin" {
+		kb /= 1024
+	}
+	return int64(kb) / 1024
+}
+
+// The limit covers rclone too, whose memory counts as Snapback's here.
+func TestMemoryStaysLow(t *testing.T) {
+	const fileMB, limitMB = 400, 200
+	m := newMachine(t)
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "big"))
+	must(t, err)
+	_, err = io.CopyN(f, rand.Reader, fileMB<<20)
+	must(t, err)
+	must(t, f.Close())
+	m.ok("server", "init", "e2e")
+	m.addDestination()
+	password, err := crypt.GeneratePassword()
+	must(t, err)
+	m.ok("job", "add", "shop", "--path", dir, "--backup-password-file", m.secret(password))
+	for _, args := range [][]string{{"backup"}, {"restore", "--files", "/", "--to", t.TempDir(), "--yes"}} {
+		c := m.command(args...)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+		peak := peakMB(c)
+		t.Logf("%s used %d MB", args[0], peak)
+		if peak > limitMB {
+			t.Errorf("%s used %d MB, more than %d", args[0], peak, limitMB)
+		}
+	}
 }

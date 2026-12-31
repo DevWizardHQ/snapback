@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"regexp"
+	"runtime/debug"
 	"strings"
 
 	"filippo.io/age"
@@ -30,6 +32,15 @@ func GeneratePassword() (string, error) {
 	}
 	return sb.String(), nil
 }
+
+var generated = regexp.MustCompile(`^[a-zA-Z2-9]{6}(-[a-zA-Z2-9]{6}){3}$`)
+
+// Unlocking takes 2^cost KB of memory. Generated passwords are too long to guess, so they need no slow start.
+const (
+	generatedCost = 14
+	chosenCost    = 17
+	highestCost   = 18
+)
 
 // GenerateKey uses X25519, which older packaged versions of age can open.
 func GenerateKey() (private, public string, err error) {
@@ -92,6 +103,10 @@ func PasswordLocker(password string) (Locker, error) {
 	if err != nil {
 		return Locker{}, fmt.Errorf("backup password: %w", err)
 	}
+	r.SetWorkFactor(chosenCost)
+	if generated.MatchString(password) {
+		r.SetWorkFactor(generatedCost)
+	}
 	return Locker{recipient: r}, nil
 }
 
@@ -104,6 +119,7 @@ func (l Locker) Wrap(w io.Writer) (io.WriteCloser, error) {
 	if l.recipient == nil {
 		return nil, errors.New("no encryption key set")
 	}
+	defer debug.FreeOSMemory()
 	return age.Encrypt(w, l.recipient)
 }
 
@@ -119,6 +135,7 @@ func PasswordOpener(passwords ...string) (Opener, error) {
 		if err != nil {
 			return Opener{}, fmt.Errorf("backup password: %w", err)
 		}
+		id.SetMaxWorkFactor(highestCost)
 		o.identities = append(o.identities, id)
 	}
 	return o, nil
@@ -143,6 +160,7 @@ func (o Opener) Open(r io.Reader) (io.Reader, error) {
 		return nil, errors.New("no password or key given")
 	}
 	out, err := age.Decrypt(r, o.identities...)
+	debug.FreeOSMemory()
 	var noMatch *age.NoIdentityMatchError
 	if errors.As(err, &noMatch) {
 		return nil, ErrWrongKey

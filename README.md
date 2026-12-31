@@ -24,6 +24,8 @@ a completely new server.
   exactly what would be deleted.
 - **Honest results.** A backup that misses one database is marked *partial*, reported as a failure, and never replaces
   a complete one.
+- **Small on your server.** Data is streamed, never loaded whole, so memory use does not grow with the size of a backup:
+  about 60 MB with rclone. A password you choose yourself, instead of a generated one, takes 128 MB for a moment.
 - **Many jobs, many servers, one bucket.** Every server has its own folder, so they never mix.
 - **Secrets stay secret.** Settings are readable by their owner only, and no password appears in a command line, a log or
   a notification.

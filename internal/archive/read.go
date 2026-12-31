@@ -58,12 +58,15 @@ func damaged(err error) error {
 	return fmt.Errorf("the backup is damaged or incomplete: %w", err)
 }
 
+// maxWindow is the limit of the zstd tool too.
+const maxWindow = 128 << 20
+
 func openArchive(r io.Reader, o crypt.Opener) (*tar.Reader, io.Reader, func(), error) {
 	plain, err := o.Open(r)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	zr, err := zstd.NewReader(plain)
+	zr, err := zstd.NewReader(plain, zstd.WithDecoderMaxWindow(maxWindow))
 	if err != nil {
 		return nil, nil, nil, damaged(err)
 	}
