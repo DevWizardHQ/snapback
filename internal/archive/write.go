@@ -48,6 +48,8 @@ type DBMeta struct {
 	GID  int    `json:"gid,omitempty"`
 	// Settings holds [role or "", name, value] of ALTER DATABASE … SET, which a dump leaves out.
 	Settings [][3]string `json:"settings,omitempty"`
+	// Tables were there before and after the dump, so a restore test expects them.
+	Tables []string `json:"tables,omitempty"`
 }
 
 // FileResult has Err set when something could not be read; the rest is still in the archive.

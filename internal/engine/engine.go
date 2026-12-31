@@ -28,10 +28,12 @@ type Engine struct {
 	Redactor    *runner.Redactor
 	Now         func() time.Time
 	OpenDB      func(dbdump.Conn) (dbdump.Driver, error)
+	FreeSpace   func(context.Context, dbdump.Driver) int64
 	OpenStorage func(config.Destination, config.S3Keys) (storage.Store, error)
 	Progress    func(Step)
+	Output      func(what, text string) // what the commands of a job print
 
-	prune func(ctx context.Context, c config.Config, sec config.Secrets, job string) (warning string, err error)
+	prune func(ctx context.Context, c config.Config, sec config.Secrets, l Location) (warning string, err error)
 }
 
 type Step struct {
@@ -44,7 +46,8 @@ func New(p paths.Paths) (*Engine, error) {
 	run := runner.New(red)
 	e := &Engine{
 		Paths: p, Store: config.NewStore(p), Runner: run, Redactor: red, Now: time.Now,
-		OpenDB: func(c dbdump.Conn) (dbdump.Driver, error) { return dbdump.Open(c, run) },
+		OpenDB:    func(c dbdump.Conn) (dbdump.Driver, error) { return dbdump.Open(c, run) },
+		FreeSpace: dbdump.FreeSpace,
 		OpenStorage: func(d config.Destination, k config.S3Keys) (storage.Store, error) {
 			return storage.Open(d, k, run)
 		},

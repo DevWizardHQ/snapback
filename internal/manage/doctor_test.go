@@ -66,7 +66,10 @@ func TestDoctorFinds(t *testing.T) {
 		"no cron service": {func(_ *testing.T, _ *testkit.World, m *Manager) {
 			m.Eng.Now = func() time.Time { return noon.AddDate(0, 0, 3) }
 		}, Bad, "job shop", "cron service", "snapback backup shop"},
-		"a failed backup":    {func(t *testing.T, w *testkit.World, _ *Manager) { ran(t, w, "failed", noon.Add(-time.Hour)) }, Bad, "job shop", "failed", "snapback logs"},
+		"a failed backup": {func(t *testing.T, w *testkit.World, _ *Manager) { ran(t, w, "failed", noon.Add(-time.Hour)) }, Bad, "job shop", "failed", "snapback logs"},
+		"a failed copy": {func(t *testing.T, w *testkit.World, _ *Manager) {
+			must(t, state.Record(w.Paths(), state.Run{Job: "shop", Result: "complete", Started: noon.Add(-time.Hour), FailedCopies: map[string]string{"offsite": "no bucket"}}))
+		}, Bad, "job shop", "offsite: no bucket", "snapback backup shop"},
 		"a disabled job":     {func(t *testing.T, _ *testkit.World, m *Manager) { must(t, m.DisableJob(context.Background(), "shop")) }, Warning, "job shop", "disabled", "snapback job enable shop"},
 		"storage that fails": {func(_ *testing.T, w *testkit.World, _ *Manager) { w.BreakStorage(errors.New("access denied")) }, Bad, "destination main", "access denied", ""},
 		"a full disk":        {func(t *testing.T, w *testkit.World, _ *Manager) { diskSpace(t, 100<<20) }, Warning, "disk", "100.0 MB", ""},
@@ -167,4 +170,26 @@ func TestDoctorChangesNoSettings(t *testing.T) {
 	if after, _ := w.Settings(); len(after.Jobs) != len(before.Jobs) || w.Run.Crontab == cron {
 		t.Error("doctor changed something")
 	}
+}
+
+func TestDoctorReadsRestoreTests(t *testing.T) {
+	_, m := healthy(t)
+	at := noon.Add(-10 * time.Hour)
+	must(t, m.Eng.Store.Update(func(c *config.Config, _ *config.Secrets) error {
+		j := c.Jobs["shop"]
+		j.Test.Schedule, j.Since = "0 5 * * *", at
+		c.Jobs["shop"] = j
+		return nil
+	}))
+	record := func(result, text string) {
+		must(t, state.RecordTest(m.Eng.Paths, "shop", state.Test{ID: "x", Result: result, Error: text, Started: at}))
+	}
+	record(state.TestGood, "")
+	finds(t, doctor(m), Fine, "job shop", "restore test", "")
+	finds(t, doctor(m), Warning, "job shop", "did not run when it should have", "restore-test shop")
+	at = noon.Add(-time.Hour)
+	record(state.TestSkipped, "no room")
+	finds(t, doctor(m), Warning, "job shop", "skipped: no room", "restore-test shop")
+	record(state.TestFailed, "bad row")
+	finds(t, doctor(m), Bad, "job shop", "failed: bad row", "restore-test shop")
 }

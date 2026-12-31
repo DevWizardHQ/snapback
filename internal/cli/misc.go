@@ -126,7 +126,7 @@ func (a *app) v1Commands() []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.prune(c.Context(), job, false, true)
+			return a.pruneAll(c.Context(), job, "", false, true)
 		}),
 		old("configure", "snapback job add, snapback job edit", func(*cobra.Command, []string) error {
 			return usage("see: snapback job add --help")

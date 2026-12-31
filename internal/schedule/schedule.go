@@ -76,6 +76,10 @@ func entries(jobs map[string]config.Job, user, binary string) string {
 		if j := jobs[name]; j.Enabled && j.Schedule != "" {
 			fmt.Fprintf(&b, "%s %s%s backup %s --scheduled\n", j.Schedule, user, binary, name)
 		}
+		// Without the private key a backup can only be tested while it is made.
+		if j := jobs[name]; j.Enabled && j.Test.Schedule != "" && j.Encryption.Mode != "key" {
+			fmt.Fprintf(&b, "%s %s%s restore-test %s --scheduled\n", j.Test.Schedule, user, binary, name)
+		}
 	}
 	return b.String()
 }

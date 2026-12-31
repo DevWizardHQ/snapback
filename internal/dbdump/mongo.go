@@ -208,3 +208,8 @@ func (m *mongo) Load(ctx context.Context, db string, r io.Reader) error {
 }
 
 func (m *mongo) Settings(context.Context, string, archive.DBMeta) error { return nil }
+
+func (m *mongo) Tables(ctx context.Context, db string) (names []string, err error) {
+	err = m.ask(ctx, &names, `out = c.getSiblingDB(a[0]).getCollectionInfos({type: "collection"}, {nameOnly: true}).map(i => i.name).filter(n => !n.startsWith("system.")).sort()`, db)
+	return names, err
+}

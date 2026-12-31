@@ -12,6 +12,7 @@ import (
 
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/manifest"
+	"github.com/DevWizardHQ/snapback/internal/retention"
 	"github.com/DevWizardHQ/snapback/internal/storage"
 )
 
@@ -31,6 +32,10 @@ type Entry struct {
 	Broken string
 }
 
+func (e Entry) backup() retention.Backup {
+	return retention.Backup{ID: e.ID, Time: e.Started, Size: e.Size, Partial: e.Result == manifest.Partial, Pinned: e.Pinned}
+}
+
 type Catalog struct {
 	Entries        []Entry
 	Incomplete, V1 []storage.Object
@@ -45,7 +50,13 @@ func (c Catalog) find(id string) (Entry, error) {
 	if id == Latest {
 		return Entry{}, errors.New("there is no complete backup yet")
 	}
-	return Entry{}, fmt.Errorf("backup %q does not exist", id)
+	return Entry{}, missingBackup(id)
+}
+
+var errNoBackup = errors.New("no such backup")
+
+func missingBackup(id string) error {
+	return &safeError{text: fmt.Sprintf("backup %q does not exist", id), err: errNoBackup}
 }
 
 // place is a Location with its settings and storage opened.
@@ -106,9 +117,13 @@ func (e *Engine) List(ctx context.Context, l Location) (Catalog, error) {
 	return c, e.safe(err)
 }
 
+func (e *Engine) cache(p place) string {
+	return filepath.Join(e.Paths.StateDir, "cache", p.Destination, filepath.FromSlash(p.dir))
+}
+
 func (e *Engine) list(ctx context.Context, p place) (Catalog, error) {
 	var c Catalog
-	cache := filepath.Join(e.Paths.StateDir, "cache", p.Destination, filepath.FromSlash(p.dir))
+	cache := e.cache(p)
 	if err := os.MkdirAll(cache, 0o700); err != nil {
 		return c, err
 	}
@@ -149,7 +164,7 @@ func (e *Engine) list(ctx context.Context, p place) (Catalog, error) {
 		}
 		return strings.Compare(b.ID, a.ID)
 	})
-	if j := p.config.Jobs[p.Job]; p.Server == "" && j.V1Prefix != "" {
+	if j := p.config.Jobs[p.Job]; p.Server == "" && j.V1Prefix != "" && p.Destination == j.Destinations[0] {
 		c.V1, err = v1Backups(ctx, p.store, j.V1Prefix)
 	}
 	return c, err

@@ -21,19 +21,27 @@ import (
 var databaseTypes = strings.Join(config.DatabaseTypes, ", ")
 
 type jobFlags struct {
-	free                        bool // the source may have no password, so none is asked
-	cmd                         *cobra.Command
-	db, files                   config.Source
-	source, removeSource        string
-	dbSource                    string
-	noPassword, newPassword     bool
-	containerAccount            bool
-	found                       dbdump.Container
-	destination, schedule, mode string
-	publicKey                   string
-	retention                   config.Retention
-	notifySuccess               bool
-	password, backupPassword    *secretFlags
+	free                     bool // the source may have no password, so none is asked
+	cmd                      *cobra.Command
+	db, files                config.Source
+	source, removeSource     string
+	dbSource                 string
+	noPassword, newPassword  bool
+	containerAccount         bool
+	found                    dbdump.Container
+	destinations             []string
+	schedule, mode           string
+	retentionFor             string
+	sameRetention            bool
+	publicKey                string
+	retention                config.Retention
+	notifySuccess            bool
+	commands                 config.Commands
+	testSchedule             string
+	testServer               config.Source
+	noTestServer             bool
+	testPassword             *secretFlags
+	password, backupPassword *secretFlags
 }
 
 func (f *jobFlags) add(c *cobra.Command) {
@@ -54,7 +62,7 @@ func (f *jobFlags) add(c *cobra.Command) {
 	fl.StringArrayVar(&f.files.Paths, "path", nil, "file or folder to back up (repeatable)")
 	fl.StringArrayVar(&f.files.Exclude, "exclude", nil, "path or pattern to leave out (repeatable)")
 	fl.BoolVar(&f.files.FollowSymlinks, "follow-symlinks", false, "back up what links point to")
-	fl.StringVar(&f.destination, "destination", "", "where the backups go")
+	fl.StringArrayVar(&f.destinations, "destination", nil, "where the backups go; repeat it for copies in other places, the main one first")
 	fl.StringVar(&f.schedule, "schedule", "", "cron expression, such as \"0 2 * * *\"; empty means by hand only")
 	fl.StringVar(&f.mode, "encryption", "password", "\"password\" or \"key\"")
 	fl.StringVar(&f.publicKey, "public-key", "", "use this age public key; you already have its private key")
@@ -67,6 +75,22 @@ func (f *jobFlags) add(c *cobra.Command) {
 	fl.IntVar(&f.retention.Yearly, "yearly", d.Yearly, "keep one for each of this many years")
 	fl.IntVar(&f.retention.KeepAllDays, "keep-all-days", 0, "keep every backup of this many days")
 	fl.Int64Var(&f.retention.MaxSizeMB, "max-size-mb", 0, "delete the oldest above this size; 0 is no limit")
+	fl.StringVar(&f.retentionFor, "retention-for", "", "the counts given are for the copies in this destination only")
+	fl.BoolVar(&f.sameRetention, "same-retention", false, "with --retention-for: use the counts of the main destination again")
+	fl.StringVar(&f.commands.Before, "run-before", "", "shell command to run before each backup; when it fails there is no backup")
+	fl.StringVar(&f.commands.Success, "run-after-success", "", "shell command to run after a complete backup")
+	fl.StringVar(&f.commands.Failure, "run-after-failure", "", "shell command to run after a failed or partial backup")
+	fl.StringVar(&f.commands.Always, "run-always", "", "shell command to run after every backup, last of all")
+	fl.IntVar(&f.commands.Minutes, "run-minutes", 0, fmt.Sprintf("time limit of each command; 0 means %d minutes", config.DefaultMinutes))
+	fl.StringVar(&f.testSchedule, "test-schedule", "", "cron expression for loading the newest backup as a try; empty means by hand only")
+	fl.StringVar(&f.testServer.Type, "test-type", "", "type of a separate test server: mysql, mariadb, postgresql or mongodb")
+	fl.StringVar(&f.testServer.Host, "test-host", "localhost", "host of the test server")
+	fl.IntVar(&f.testServer.Port, "test-port", 0, "port of the test server")
+	fl.StringVar(&f.testServer.Socket, "test-socket", "", "socket of the test server")
+	fl.StringVar(&f.testServer.User, "test-user", "", "user on the test server")
+	fl.StringVar(&f.testServer.Container, "test-container", "", "Docker container the test server runs in")
+	f.testPassword = (&secretFlags{name: "test-password", what: "password for the test server"}).add(c)
+	fl.BoolVar(&f.noTestServer, "no-test-server", false, "test on the servers the databases come from")
 	fl.BoolVar(&f.notifySuccess, "notify-success", false, "notify after good backups too")
 }
 
@@ -228,6 +252,9 @@ func (a *app) jobSave(ctx context.Context, name string, f *jobFlags, isNew bool)
 	if err := a.sourcePassword(ctx, name, f, &ch, sec); err != nil {
 		return err
 	}
+	if err := a.testServer(ctx, name, f, &ch, sec); err != nil {
+		return err
+	}
 	if err := a.encryption(ctx, f, &ch, isNew); err != nil {
 		return err
 	}
@@ -294,7 +321,7 @@ func (f *jobFlags) applySources(j *config.Job) error {
 		if kind == "" {
 			return usage("a new database source needs --type %s", databaseTypes)
 		}
-		if family(kind) != family(s.Type) {
+		if dbdump.Family(kind) != dbdump.Family(s.Type) {
 			if s.Type != "" && f.source == "" {
 				return usage("source %s is %s, not %s; use --source NEW_NAME to add another one, or --source %s to change this one", s.Name, s.Type, kind, s.Name)
 			}
@@ -340,13 +367,6 @@ func (f *jobFlags) applySources(j *config.Job) error {
 	return nil
 }
 
-func family(kind string) string {
-	if kind == "mariadb" {
-		return "mysql"
-	}
-	return kind
-}
-
 // pick finds the source the flags are about, or adds a new one.
 func (f *jobFlags) pick(j *config.Job, fallback string, files bool) (*config.Source, error) {
 	name := f.source
@@ -377,14 +397,18 @@ func (f *jobFlags) pick(j *config.Job, fallback string, files bool) (*config.Sou
 
 func (f *jobFlags) applyRest(a *app, c config.Config, j *config.Job) error {
 	if len(j.Destinations) == 0 || f.changed("destination") {
-		name, err := a.onlyDestination(f.destination)
-		if errors.Is(err, config.ErrNoConfig) {
-			err = errors.New("there is no destination yet; make one with: snapback destination add")
+		var names []string
+		for _, given := range append(f.destinations, "")[:max(1, len(f.destinations))] {
+			name, err := a.onlyDestination(given)
+			if errors.Is(err, config.ErrNoConfig) {
+				err = errors.New("there is no destination yet; make one with: snapback destination add")
+			}
+			if err != nil {
+				return err
+			}
+			names = append(names, name)
 		}
-		if err != nil {
-			return err
-		}
-		j.Destinations = []string{name}
+		*j = j.WithDestinations(names)
 	}
 	if f.changed("schedule") && f.schedule != "" {
 		if _, err := config.ParseSchedule(f.schedule); err != nil {
@@ -392,8 +416,34 @@ func (f *jobFlags) applyRest(a *app, c config.Config, j *config.Job) error {
 		}
 	}
 	set(f, "schedule", &j.Schedule, f.schedule)
+	set(f, "test-schedule", &j.Test.Schedule, f.testSchedule)
+	run, given := &j.Commands, f.commands
+	set(f, "run-before", &run.Before, given.Before)
+	set(f, "run-after-success", &run.Success, given.Success)
+	set(f, "run-after-failure", &run.Failure, given.Failure)
+	set(f, "run-always", &run.Always, given.Always)
+	set(f, "run-minutes", &run.Minutes, given.Minutes)
 	set(f, "notify-success", &j.NotifySuccess, f.notifySuccess)
-	r, from := &j.Retention, f.retention
+	return f.applyRetention(j)
+}
+
+var retentionFlags = []string{"last", "daily", "weekly", "monthly", "yearly", "keep-all-days", "max-size-mb"}
+
+func (f *jobFlags) applyRetention(j *config.Job) error {
+	counts := f.changed(retentionFlags...)
+	switch {
+	case f.retentionFor == "" && f.sameRetention:
+		return usage("--same-retention needs --retention-for")
+	case f.retentionFor != "" && !slices.Contains(j.Destinations, f.retentionFor):
+		return usage("the job has no destination %s", f.retentionFor)
+	case f.retentionFor != "" && counts == f.sameRetention:
+		return usage("with --retention-for give either counts, such as --daily, or --same-retention")
+	case f.sameRetention:
+		*j = j.WithRules(f.retentionFor, j.Retention)
+		return nil
+	}
+	rules, from := j.Rules(f.retentionFor), f.retention
+	r := &rules
 	set(f, "last", &r.Last, from.Last)
 	set(f, "daily", &r.Daily, from.Daily)
 	set(f, "weekly", &r.Weekly, from.Weekly)
@@ -401,6 +451,7 @@ func (f *jobFlags) applyRest(a *app, c config.Config, j *config.Job) error {
 	set(f, "yearly", &r.Yearly, from.Yearly)
 	set(f, "keep-all-days", &r.KeepAllDays, from.KeepAllDays)
 	set(f, "max-size-mb", &r.MaxSizeMB, from.MaxSizeMB)
+	*j = j.WithRules(f.retentionFor, rules)
 	return nil
 }
 
@@ -423,6 +474,44 @@ func (a *app) sourcePassword(ctx context.Context, job string, f *jobFlags, ch *c
 	}
 	text, err := f.password.get(ctx, a)
 	ch.DBPasswords[f.dbSource] = text
+	return err
+}
+
+var testFlags = []string{"test-type", "test-host", "test-port", "test-socket", "test-user", "test-container", "test-password-file", "test-password-stdin"}
+
+func (a *app) testServer(ctx context.Context, job string, f *jobFlags, ch *change, sec config.Secrets) error {
+	given := f.changed(testFlags...)
+	switch {
+	case f.noTestServer && given:
+		return usage("--no-test-server goes without the other --test flags of a server")
+	case f.noTestServer:
+		ch.Job.Test.Server = nil
+	}
+	if !given {
+		return nil
+	}
+	s := config.Source{Name: "test", Host: f.testServer.Host}
+	if ch.Job.Test.Server != nil {
+		s = *ch.Job.Test.Server
+	} else if f.testServer.Type == "" {
+		return usage("a test server needs --test-type")
+	}
+	from := f.testServer
+	set(f, "test-type", &s.Type, from.Type)
+	set(f, "test-host", &s.Host, from.Host)
+	set(f, "test-port", &s.Port, from.Port)
+	set(f, "test-socket", &s.Socket, from.Socket)
+	set(f, "test-user", &s.User, from.User)
+	if f.changed("test-container") {
+		s.Container, s.Host, s.Port, s.Socket = from.Container, "", 0, ""
+	}
+	ch.Job.Test.Server = &s
+	_, saved := sec.Databases[job+"/"+config.TestServer]
+	if !f.testPassword.given() && (saved || s.User == "") {
+		return nil
+	}
+	text, err := f.testPassword.get(ctx, a)
+	ch.DBPasswords[config.TestServer] = text
 	return err
 }
 

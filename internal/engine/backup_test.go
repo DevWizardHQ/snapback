@@ -68,7 +68,7 @@ func TestOneOfTenDatabasesFails(t *testing.T) {
 	}
 	x.db.fail["dump d4"] = errors.New("table is damaged")
 	pruned := false
-	x.prune = func(context.Context, config.Config, config.Secrets, string) (string, error) {
+	x.prune = func(context.Context, config.Config, config.Secrets, Location) (string, error) {
 		pruned = true
 		return "", nil
 	}
@@ -205,7 +205,7 @@ func TestDisabledJob(t *testing.T) {
 
 func TestPruneFailureKeepsBackupComplete(t *testing.T) {
 	x := newEnv(t)
-	x.prune = func(context.Context, config.Config, config.Secrets, string) (string, error) {
+	x.prune = func(context.Context, config.Config, config.Secrets, Location) (string, error) {
 		return "", errors.New("prune broke")
 	}
 	m, err := x.Backup(ctx, "shop", BackupOptions{})
@@ -223,7 +223,7 @@ func TestIdentityChangedSkipsPrune(t *testing.T) {
 	defer func() { machineID = old }()
 	x := newEnv(t, func(c *config.Config, _ *config.Secrets) { c.Server.MachineID = "other-machine" })
 	pruned := false
-	x.prune = func(context.Context, config.Config, config.Secrets, string) (string, error) {
+	x.prune = func(context.Context, config.Config, config.Secrets, Location) (string, error) {
 		pruned = true
 		return "", nil
 	}

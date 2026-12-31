@@ -34,7 +34,7 @@ brings it back: into a new database, over the old one, or on a completely new se
 
 [Install](#install) · [First backup](#first-backup) · [Restore](#restore) · [Databases](#databases) ·
 [Retention](#retention) · [Security](#security) · [Commands](#commands) · [Update and rollback](#update-and-rollback) ·
-[Upgrading from v1](#upgrading-from-v1) · [Not there yet](#not-there-yet)
+[Upgrading from v1](#upgrading-from-v1)
 
 ## Install
 
@@ -172,7 +172,7 @@ sudo snapback job add shop --type mysql --user backup --database shop --path /va
 sudo snapback backup shop
 sudo snapback list shop
 
-# 5. Hear about failures; it asks for the webhook address
+# 5. Hear about failures; it asks for the webhook address. Telegram and email work too
 sudo snapback notify add ops --type slack
 ```
 
@@ -296,6 +296,69 @@ size, but never the newest `--last` ones.
 Pruning runs after every complete backup, and never after a failed or partial one. The newest complete backup, pinned
 backups (`snapback pin shop <id>`), v1 ZIP files and files Snapback did not make are never deleted by it.
 
+### Copies in other places
+
+A job can put each backup in more than one destination, so that you still have it when a storage account is lost:
+
+```bash
+sudo snapback job edit shop --destination main --destination offsite
+sudo snapback job edit shop --retention-for offsite --daily 0 --weekly 0 --monthly 24
+sudo snapback restore shop --destination offsite --db shop:shop_copy
+```
+
+The first one is the main destination. When it fails, the backup fails. When only a copy fails, the backup is good, you get
+a message, the exit code is `3`, and the next backup brings the missing copies there. Each destination can have its own
+counts, is pruned on its own, and a pinned backup is safe in all of them. A destination that you take out of the job
+loses its own counts, so give them again with `--retention-for` when you add it back.
+
+### Try backups by themselves
+
+A backup is only worth something when it can be restored. Snapback can check that by itself, for example every Sunday:
+
+```bash
+sudo snapback job edit shop --test-schedule "0 5 * * 0"
+sudo snapback restore-test shop    # or try it now
+```
+
+It takes the newest complete backup, opens it, loads each database under a name of its own that starts with
+`snapback_test_`, looks whether every table is there, and removes it again. Your own databases are not changed. Files are
+read to the end. A SQLite file and a Redis snapshot are checked without a server. The scheduled events of MySQL are left
+out, so that none of them runs twice. When something is wrong you get a message, and the first screen and
+`snapback doctor` show it. The test is skipped, and you are told, when there is not enough disk space for Snapback's own files, or where
+a database server on the same machine or in a container keeps its data. The space of a server elsewhere cannot be seen.
+
+A test takes about as much time and space as a restore, so choose a quiet hour: other backups on this server wait until it is done. MySQL also writes the loaded data to its binary log, when that is on. The database account needs the right to
+make databases. To keep the work away from your own server, give the job another one:
+
+```bash
+sudo snapback job edit shop --test-type mysql --test-host test.internal --test-user snapback
+```
+
+This server cannot open the backups of a job with a **key pair**. Its databases are therefore tried from the same dumps
+right after a backup, with the first backup that follows the time you chose. The backup still ends with exit code 0 when only that test fails, and you get a message. To test the stored backup itself, use
+`snapback restore-test shop --key-file FILE` where you have the key.
+
+### Commands around a backup
+
+A job can run your own shell commands, for example to stop a program first or to tell a monitoring service:
+
+```bash
+sudo snapback job edit shop --run-before "systemctl stop shop-worker" --run-always "systemctl start shop-worker"
+sudo snapback job edit shop --run-after-success "curl -fsS https://monitor.example.com/ping/shop"
+```
+
+| Command | Runs | When it fails |
+|---|---|---|
+| `--run-before` | before anything else | there is no backup, and the job counts as failed |
+| `--run-after-success` | after a complete backup | the backup stays good, and you get a message |
+| `--run-after-failure` | after a failed or partial one | you get a message |
+| `--run-always` | last, whatever happened before | you get a message |
+
+They run as the user of Snapback, which is root with `sudo`, and may take 10 minutes each (`--run-minutes`). Stopping a backup does not stop the commands after it, because they may start your programs again. They know
+`SNAPBACK_JOB`, `SNAPBACK_SERVER`, `SNAPBACK_RESULT` and `SNAPBACK_ID`. What they print goes to `snapback logs`. An empty
+text removes a command. Do not write passwords in them, because `config show` prints them, and do not start Snapback from
+them. `config import` shows the commands of a file and asks before it takes them.
+
 ## Security
 
 Every backup is encrypted on your server before it is uploaded. You choose how for each job:
@@ -339,6 +402,7 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `snapback unpin <job> <id>` | Let it be pruned again. |
 | `snapback prune [job]` | Show and delete the backups no retention rule keeps. |
 | `snapback restore [job]` | Restore databases and files. See [Restore](#restore). |
+| `snapback restore-test <job> [id]` | Load a backup for a try and remove it again. `--key-file` for a job with a key pair, `--destination` for a copy. See [Try backups](#try-backups-by-themselves). |
 
 | Flag | For | Meaning |
 |---|---|---|
@@ -348,6 +412,7 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `--json` | `list` | Print JSON. |
 | `--all-servers` | `list` | List every server found in the destination. |
 | `--server NAME-ID`, `--destination NAME` | `list`, `download`, `verify`, `restore` | Look at another server or destination. |
+| `--destination NAME` | `prune` | Prune only this destination of the job. |
 | `--dry-run` | `prune` | Only show what would be deleted. |
 | `--v1 FILE` | `prune` | Delete this v1 ZIP instead. Can be repeated. |
 | `--yes` | `prune`, `restore` and others | Do not ask. |
@@ -395,13 +460,18 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `--path`, `--exclude`, `--follow-symlinks` | Files to back up. |
 | `--source NAME` | Which source the flags describe, when a job has several. A new name adds one. |
 | `--remove-source NAME` | Remove a source (`edit` only). |
-| `--destination NAME` | Where the backups go. |
+| `--destination NAME` | Where the backups go. Repeat it for [copies](#copies-in-other-places), the main destination first. |
+| `--retention-for NAME` | The counts given are for the copies in this destination; `--same-retention` goes back to the main ones. |
 | `--schedule "0 2 * * *"` | When to run. Empty means by hand only. |
 | `--encryption password` or `--encryption key` | How backups are locked. |
 | `--backup-password-file` | Your own backup password instead of a generated one. |
 | `--new-password` | Make a new backup password (`edit` only). Older backups keep theirs. |
 | `--public-key age1...` | Use a key pair you already have. |
 | `--last`, `--daily`, `--weekly`, `--monthly`, `--yearly`, `--keep-all-days`, `--max-size-mb` | [Retention](#retention). |
+| `--test-schedule "0 5 * * 0"` | When to [try a backup](#try-backups-by-themselves). Empty means by hand only. |
+| `--test-type`, `--test-host`, `--test-port`, `--test-socket`, `--test-user`, `--test-container`, `--test-password-file` or `--test-password-stdin` | A separate server for these tests. |
+| `--no-test-server` | Test on the servers the databases come from again. |
+| `--run-before`, `--run-after-success`, `--run-after-failure`, `--run-always`, `--run-minutes` | [Commands](#commands-around-a-backup) around each backup. |
 | `--notify-success` | Send a message after good backups too. |
 
 </details>
@@ -415,7 +485,9 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `snapback destination add <name>` | Add or replace one, after testing it: `--bucket`, `--path`, and either `--access-key-id`, `--secret-key-file`, `--region`, `--provider`, `--endpoint`, or `--remote` for an rclone remote. |
 | `snapback destination remove <name>` | Forget one. Its backups stay there. |
 | `snapback notify list` | List channels. |
-| `snapback notify add <name>` | Add one, after a test message: `--type slack`, `discord` or `webhook`, and `--url-file`. |
+| `snapback notify add <name>` | Add one, after a test message. `--type slack`, `discord` or `webhook` with `--url-file`. |
+| `… --type telegram` | With `--chat` and `--token-file`. Make a bot with @BotFather, then write to it or add it to your group. |
+| `… --type email` | With `--host`, `--from` and `--to` (repeatable). `--user` and `--password-file` to sign in, `--security starttls` (default), `tls` or `none`, and `--port`. |
 | `snapback notify remove <name>` | Remove one. |
 | `snapback test [job]` | Check storage, databases and files. |
 
@@ -448,7 +520,7 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 |---|---|
 | `snapback config show` | Print the settings, without secrets. |
 | `snapback config export <file>` | Save them in a file. `--with-secrets` adds passwords and keys, and encrypts the file with a password. |
-| `snapback config import <file>` | Load such a file. |
+| `snapback config import <file>` | Load such a file. `--allow-commands` accepts the [commands](#commands-around-a-backup) in it. |
 | `snapback import-v1` | Take over the settings of v1: `--activate`, `--config FILE`, `--backup-password-file`. See [Upgrading from v1](#upgrading-from-v1). |
 
 </details>
@@ -456,7 +528,7 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 <details>
 <summary><b>Exit codes and scripts</b></summary>
 
-`0` complete, `1` failed, `2` the command was not used correctly, `3` partial backup.
+`0` complete, `1` failed, `2` the command was not used correctly, `3` partial backup, a copy that failed, or a skipped restore test.
 
 Without a terminal Snapback never waits for an answer. It stops with exit code 2 and names the flag it needs.
 
@@ -534,11 +606,6 @@ sudo snapback prune main --v1 backup_2025-12-04_070152.zip
 ```
 
 `backup-db`, `backup-files`, `cleanup` and `cron` still work and print their new name.
-
-## Not there yet
-
-Planned for later versions: more than one destination per job, automatic
-restore tests, commands before and after a backup, and Telegram and email notifications.
 
 ## Community
 

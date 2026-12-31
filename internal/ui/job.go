@@ -8,15 +8,18 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 
 	"github.com/DevWizardHQ/snapback/internal/config"
+	"github.com/DevWizardHQ/snapback/internal/crypt"
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/manifest"
+	"github.com/DevWizardHQ/snapback/internal/state"
 	"github.com/DevWizardHQ/snapback/internal/storage"
 )
 
@@ -41,7 +44,28 @@ func (s *jobScreen) Title() string {
 	if s.at.Server != "" {
 		return s.at.Server + " › " + s.at.Job
 	}
-	return s.at.Job
+	return place(s.at)
+}
+
+// place names a job, and the destination when it is not the main one.
+func place(at engine.Location) string {
+	if at.Server != "" || at.Destination == "" {
+		return at.Job
+	}
+	return at.Job + " › " + at.Destination
+}
+
+// next is the destination after the one that is shown. The main one is empty in a location.
+func (s *jobScreen) next() (name, location string) {
+	if s.status == nil || len(s.status.Job.Destinations) < 2 {
+		return "", ""
+	}
+	all := s.status.Job.Destinations
+	i := (max(0, slices.Index(all, s.at.Destination)) + 1) % len(all)
+	if i == 0 {
+		return all[0], ""
+	}
+	return all[i], all[i]
 }
 
 func (s *jobScreen) Leave() string { return "" }
@@ -68,7 +92,8 @@ func (s *jobScreen) Init() tea.Cmd {
 
 func (s *jobScreen) reload() (cmd tea.Cmd) {
 	s.err, s.changes = nil, s.u.changes
-	s.loading, cmd = load(s.u.tasks, func(ctx context.Context) (engine.Catalog, error) { return s.u.m.Eng.List(ctx, s.at) })
+	at := s.at
+	s.loading, cmd = load(s.u.tasks, func(ctx context.Context) (engine.Catalog, error) { return s.u.m.Eng.List(ctx, at) })
 	return cmd
 }
 
@@ -179,10 +204,18 @@ func (s *jobScreen) key(k string) tea.Cmd {
 			done = "This backup may be pruned again"
 		}
 		return act(s.u, "Saving…", func(ctx context.Context) (string, error) { return done, s.u.m.Eng.Pin(ctx, s.at.Job, id, on) }, nil)
+	case k == "o":
+		name, to := s.next()
+		if name == "" {
+			return nil
+		}
+		s.at.Destination, s.read, s.catalog = to, false, engine.Catalog{}
+		s.show()
+		return s.reload()
 	case k == "b":
 		return backUp(s.u, *s.status)
 	case k == "p":
-		return push(newPrune(s.u, s.at.Job))
+		return push(newPrune(s.u, s.at))
 	case k == "e":
 		return edit(s.u, *s.status)
 	case k == "t":
@@ -210,6 +243,8 @@ func (s *jobScreen) Keys() []key.Binding {
 	add(e != nil, "d", "Download")
 	add(own && s.status != nil && s.status.Job.Enabled, "e", "Edit")
 	add(own && s.status != nil && !s.status.Job.Enabled, "e", "Enable")
+	other, _ := s.next()
+	add(other != "", "o", "Look in "+other)
 	add(own, "t", "Test")
 	add(own, "x", "More")
 	add(s.err != nil, "ctrl+r", "Read again")
@@ -226,7 +261,11 @@ func (s *jobScreen) view(width, height int) string {
 		if !j.Enabled {
 			state = "disabled; would run " + state
 		}
-		top = append(top, faint.Render("   "+state), faint.Render("   keeps "+retentionText(j.Retention)), "")
+		top = append(top, faint.Render("   "+state), faint.Render("   keeps "+retentionText(j.Rules(s.at.Destination))))
+		if text := testResult(s.status, s.u.now()); text != "" {
+			top = append(top, "   "+text)
+		}
+		top = append(top, "")
 	}
 	switch {
 	case s.err != nil:
@@ -242,6 +281,21 @@ func (s *jobScreen) view(width, height int) string {
 	}
 	bottom := faint.Render(fmt.Sprintf("   %s, %s", plural(len(s.catalog.Entries), "backup"), engine.SizeText(total)))
 	return strings.Join(append(top, s.table.view(width, height-len(top)-2), "", bottom), "\n")
+}
+
+// testResult says how the last restore test ended.
+func testResult(s *manage.Status, now time.Time) string {
+	if s.Test == nil {
+		return ""
+	}
+	at := when(s.Test.Started, now)
+	switch s.Test.Result {
+	case state.TestGood:
+		return faint.Render("restore test good, " + at)
+	case state.TestSkipped:
+		return warn("restore test skipped, " + at)
+	}
+	return bad("restore test failed, " + at)
 }
 
 func oldText(o storage.Object, u *env) []string {
@@ -277,10 +331,39 @@ func newDetails(u *env, at engine.Location, e engine.Entry) screen {
 	for _, w := range e.Warnings {
 		lines = append(lines, warn(clean(w)))
 	}
-	return &pager{title: at.Job + " › " + when(e.Started, u.now()), lines: lines, choices: []choice{
+	choices := []choice{
 		{"r", "Restore", open(func() screen { return newRestore(u, at, e.ID) })},
 		{"v", "Verify", open(func() screen { return newVerify(u, at, e.ID) })},
-		{"d", "Download", open(func() screen { return newDownload(u, at, e.ID) })}}}
+		{"d", "Download", open(func() screen { return newDownload(u, at, e.ID) })}}
+	if at.Server == "" {
+		choices = append(choices, choice{"t", "Test a restore", open(func() screen { return newRestoreTest(u, at, e.ID) })})
+	}
+	return &pager{title: at.Job + " › " + when(e.Started, u.now()), lines: lines, choices: choices}
+}
+
+// newRestoreTest loads a backup for a try. It asks for the private key when only the owner has it.
+func newRestoreTest(u *env, at engine.Location, id string) screen {
+	title := at.Job + " › Restore test"
+	run := func(o *crypt.Opener) screen {
+		return newRun(u, title, "Stop this test? What it made is removed.", func(ctx context.Context) (outcome, error) {
+			t, err := u.m.Eng.RestoreTest(ctx, engine.TestRequest{Location: at, ID: id, Opener: o})
+			if err != nil {
+				return outcome{}, err
+			}
+			u.m.Log.Write(at.Job + ": backup " + t.ID + " can be restored")
+			return outcome{Lines: []string{good("backup " + t.ID + " can be restored"), "", faint.Render("It was loaded, checked and removed again.")}}, nil
+		})
+	}
+	c, _, _, _ := u.m.Settings()
+	if c.Jobs[at.Job].Encryption.Mode != "key" {
+		return run(nil)
+	}
+	var key string
+	var req engine.RestoreRequest
+	return newForm(u, title, &key, []page{{forget: &key, fields: func() []huh.Field { return keyFields(&key) }, check: func() job {
+		err := unlock(u, &req, key)
+		return only(func(context.Context) error { return err })
+	}}}, func() tea.Cmd { return replace(run(req.Opener)) })
 }
 
 func newVerify(u *env, at engine.Location, id string) screen {
@@ -337,6 +420,7 @@ func newMore(u *env, job string, old bool) screen {
 		if old {
 			out = append(out, row{id: "old", cells: []string{"Backups of Snapback 1", faint.Render("choose which ZIP files to delete")}})
 		}
+		out = append(out, row{id: "test", cells: []string{"Test a restore", faint.Render("load the newest backup for a try, and remove it again")}})
 		return append(out, row{id: "remove", cells: []string{"Remove", faint.Render("the job; its backups stay")}})
 	}, actions: []action{{"enter", "Open", true, func(id string) tea.Cmd {
 		switch id {
@@ -348,6 +432,8 @@ func newMore(u *env, job string, old bool) screen {
 			return replace(newJobParts(u, job))
 		case "old":
 			return replace(newOld(u, job))
+		case "test":
+			return replace(newRestoreTest(u, engine.Location{Job: job}, engine.Latest))
 		}
 		return push(typeName(u, job+" › Remove", "Job "+job+" and its schedule will be removed. Its backups stay in storage, and this server keeps the password to open them.", job,
 			func() tea.Cmd {

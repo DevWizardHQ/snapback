@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -289,12 +291,12 @@ func newDestination(u *env, name string, done func(name string) tea.Cmd) screen 
 }
 
 func newNotifications(u *env) screen {
-	return &list{u: u, title: "Settings › Notifications", head: []string{"NAME", "TYPE"},
+	return &list{u: u, title: "Settings › Notifications", head: []string{"NAME", "TYPE", "TO"},
 		empty: "No notifications yet. Without one, a failed backup shows only here and in the log.",
 		rows: func(c config.Config) []row {
 			var out []row
 			for _, ch := range c.Notify {
-				out = append(out, row{id: ch.Name, cells: []string{ch.Name, ch.Type}})
+				out = append(out, row{id: ch.Name, cells: []string{ch.Name, ch.Type, clean(ch.Where())}})
 			}
 			return out
 		},
@@ -309,6 +311,15 @@ func newNotifications(u *env) screen {
 		}}
 }
 
+func addresses(s string) (out []string) {
+	for _, a := range strings.Split(s, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 func newChannel(u *env, name string) screen {
 	c, sec, _, _ := u.m.Settings()
 	at := func(s string) int {
@@ -317,9 +328,15 @@ func newChannel(u *env, name string) screen {
 	v := &struct {
 		Channel config.Channel
 		Address string
-	}{Channel: config.Channel{Name: name, Type: "slack"}}
+		Port    string
+		To      string
+	}{Channel: config.Channel{Name: name, Type: "slack", Security: "starttls"}}
 	title, about := "New notification", "a test message is sent before it is saved"
+	was := ""
 	need := func(s string) error {
+		if v.Channel.Type == was {
+			return nil
+		}
 		if !strings.HasPrefix(strings.TrimSpace(s), "http") {
 			return errAddress
 		}
@@ -327,8 +344,30 @@ func newChannel(u *env, name string) screen {
 	}
 	if i := at(name); name != "" && i >= 0 {
 		v.Channel, title = c.Notify[i], "Notification "+name
+		v.To, v.Port = strings.Join(v.Channel.To, ", "), ""
+		if v.Channel.Port > 0 {
+			v.Port = strconv.Itoa(v.Channel.Port)
+		}
+		if v.Channel.Security == "" {
+			v.Channel.Security = "starttls"
+		}
+		was = v.Channel.Type
 		about = "leave empty to keep the saved one"
-		need = nil
+	}
+	is := func(kind string) bool { return v.Channel.Type == kind }
+	save := func() job {
+		secret, ch := strings.TrimSpace(v.Address), config.Channel{Name: v.Channel.Name, Type: v.Channel.Type}
+		switch ch.Type {
+		case "telegram":
+			ch.Chat = strings.TrimSpace(v.Channel.Chat)
+		case "email":
+			ch.Host, ch.Port, ch.Security = strings.TrimSpace(v.Channel.Host), toInt(v.Port), v.Channel.Security
+			ch.User, ch.From, ch.To = strings.TrimSpace(v.Channel.User), strings.TrimSpace(v.Channel.From), addresses(v.To)
+		}
+		if secret == "" && ch.Type == was {
+			secret = sec.Webhooks[name]
+		}
+		return only(func(ctx context.Context) error { return u.m.SaveChannel(ctx, ch, secret) })
 	}
 	return newForm(u, title, v, []page{
 		{skip: func() bool { return name != "" }, fields: one(func() huh.Field {
@@ -336,17 +375,36 @@ func newChannel(u *env, name string) screen {
 		})},
 		{fields: one(func() huh.Field {
 			return pick("Where should failures be reported?", "", &v.Channel.Type, huh.NewOption("Slack", "slack"),
-				huh.NewOption("Discord", "discord"), huh.NewOption("Another address that takes JSON", "webhook"))
+				huh.NewOption("Discord", "discord"), huh.NewOption("Telegram", "telegram"), huh.NewOption("Email", "email"), huh.NewOption("Another address that takes JSON", "webhook"))
 		})},
-		{busy: "Sending a test message…", fields: one(func() huh.Field {
+		{busy: "Sending a test message…", skip: func() bool { return is("telegram") || is("email") }, check: save, fields: one(func() huh.Field {
 			return secret("Address of the webhook", about, &v.Address, need)
-		}), check: func() job {
-			address := strings.TrimSpace(v.Address)
-			if address == "" {
-				address = sec.Webhooks[name]
-			}
-			ch := v.Channel
-			return only(func(ctx context.Context) error { return u.m.SaveChannel(ctx, ch, address) })
+		})},
+		{busy: "Sending a test message…", skip: not(func() bool { return is("telegram") }), check: save, info: func() string {
+			return "Make a bot with @BotFather in Telegram, then write to it or add it to your group."
+		}, fields: func() []huh.Field {
+			return []huh.Field{
+				secret("Bot token", cmp.Or(map[bool]string{true: about}[is(was)], "from @BotFather"), &v.Address, func(s string) error {
+					if s == "" && is(was) {
+						return nil
+					}
+					return required("the token")(s)
+				}),
+				input("Chat", "its number, or @ and the name of a channel", &v.Channel.Chat, required("the chat"))}
+		}},
+		{skip: not(func() bool { return is("email") }), fields: func() []huh.Field {
+			return []huh.Field{
+				input("Mail server", "such as smtp.example.com", &v.Channel.Host, required("the mail server")),
+				pick("How is the connection encrypted?", "", &v.Channel.Security, huh.NewOption("STARTTLS, usually port 587", "starttls"),
+					huh.NewOption("TLS, usually port 465", "tls"), huh.NewOption("Not at all, for a server without a password", "none")),
+				input("Port", "empty means the usual one", &v.Port, number(true, 65535))}
+		}},
+		{busy: "Sending a test message…", skip: not(func() bool { return is("email") }), check: save, fields: func() []huh.Field {
+			return []huh.Field{
+				input("From", "address of the sender", &v.Channel.From, required("the sender")),
+				input("To", "one or more addresses, with commas between them", &v.To, required("a receiver")),
+				input("User", "empty when the mail server asks for none", &v.Channel.User, nil),
+				secret("Password", cmp.Or(map[bool]string{true: about}[is(was)], "empty when there is none"), &v.Address, nil)}
 		}},
 	}, func() tea.Cmd { return pop() })
 }

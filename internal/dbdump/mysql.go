@@ -225,7 +225,11 @@ func (m *mysql) Load(ctx context.Context, db string, r io.Reader) error {
 			return err
 		}
 	}
-	return m.exec(ctx, "client", br, nil, "--binary-mode", "--database="+db)
+	return m.exec(ctx, "client", intoDatabase(br, m.ident(db)), nil, "--binary-mode", "--database="+db)
 }
 
 func (m *mysql) Settings(context.Context, string, archive.DBMeta) error { return nil }
+
+func (m *mysql) Tables(ctx context.Context, db string) ([]string, error) {
+	return m.query(ctx, "SELECT table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = "+m.text(db)+" ORDER BY table_name")
+}

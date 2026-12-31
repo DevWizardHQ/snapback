@@ -32,6 +32,8 @@ type Run struct {
 	Finished time.Time          `json:"finished"`
 	Size     int64              `json:"size,omitempty"`
 	Missing  []manifest.Failure `json:"missing,omitempty"`
+	// FailedCopies has the reason for each destination that did not get its copy.
+	FailedCopies map[string]string `json:"failed_copies,omitempty"`
 }
 
 // Running tells whether a backup, prune or restore holds the lock.

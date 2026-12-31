@@ -26,7 +26,7 @@ const sizeField = 6
 // pruneScreen shows what other numbers would delete, before anything is deleted.
 type pruneScreen struct {
 	u       *env
-	job     string
+	at      engine.Location
 	numbers [7]string
 	field   int
 	saved   config.Retention
@@ -40,9 +40,9 @@ type pruneScreen struct {
 	table   table
 }
 
-func newPrune(u *env, job string) screen { return &pruneScreen{u: u, job: job} }
+func newPrune(u *env, at engine.Location) screen { return &pruneScreen{u: u, at: at} }
 
-func (s *pruneScreen) Title() string { return s.job + " › Prune" }
+func (s *pruneScreen) Title() string { return place(s.at) + " › Prune" }
 
 func (s *pruneScreen) Leave() string {
 	if s.pruner != nil && s.changed() {
@@ -57,7 +57,7 @@ func (s *pruneScreen) Init() (cmd tea.Cmd) {
 		return nil
 	}
 	s.changes = s.u.changes
-	s.loading, cmd = load(s.u.tasks, func(ctx context.Context) (*engine.Pruner, error) { return s.u.m.Eng.Pruner(ctx, s.job) })
+	s.loading, cmd = load(s.u.tasks, func(ctx context.Context) (*engine.Pruner, error) { return s.u.m.Eng.Pruner(ctx, s.at) })
 	return cmd
 }
 
@@ -182,10 +182,9 @@ func (s *pruneScreen) save(ctx context.Context, r config.Retention) error {
 	if err != nil {
 		return err
 	}
-	old := c.Jobs[s.job]
-	j := old
-	j.Retention = r
-	return s.u.m.SaveJob(ctx, s.job, manage.JobChange{Job: j, Base: &old}, false)
+	old := c.Jobs[s.at.Job]
+	j := old.WithRules(s.at.Destination, r)
+	return s.u.m.SaveJob(ctx, s.at.Job, manage.JobChange{Job: j, Base: &old}, false)
 }
 
 func (s *pruneScreen) prune() tea.Cmd {
@@ -198,7 +197,7 @@ func (s *pruneScreen) prune() tea.Cmd {
 		if !s.changed() {
 			return tell("There is nothing to delete.")
 		}
-		return ask("Nothing would be deleted now. Save these numbers for job "+s.job+"?", "Save", act(s.u, "Saving…", func(ctx context.Context) (string, error) {
+		return ask("Nothing would be deleted now. Save these numbers for job "+s.at.Job+"?", "Save", act(s.u, "Saving…", func(ctx context.Context) (string, error) {
 			return "The numbers are saved", s.save(ctx, r)
 		}, nil))
 	}
@@ -216,7 +215,7 @@ func (s *pruneScreen) prune() tea.Cmd {
 						o.Warnings = append(o.Warnings, err.Error())
 					}
 				}
-				n, err := s.u.m.Eng.Prune(ctx, s.job, plan)
+				n, err := s.u.m.Eng.Prune(ctx, s.at, plan)
 				if n > 0 || err == nil {
 					were := " were deleted"
 					if n == 1 {

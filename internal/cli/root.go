@@ -90,7 +90,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	switch {
 	case !a.started, errors.As(err, &u):
 		return exitUsage
-	case errors.Is(err, engine.ErrPartial):
+	case incomplete(err):
 		return exitPartial
 	}
 	return exitFailed
@@ -116,7 +116,7 @@ func (a *app) root() *cobra.Command {
 		},
 	}
 	root.CompletionOptions.HiddenDefaultCmd = true
-	root.AddCommand(a.backupCmd(), a.listCmd(), a.downloadCmd(), a.verifyCmd(), a.pinCmd(true), a.pinCmd(false), a.pruneCmd(), a.restoreCmd(),
+	root.AddCommand(a.backupCmd(), a.listCmd(), a.downloadCmd(), a.verifyCmd(), a.pinCmd(true), a.pinCmd(false), a.pruneCmd(), a.restoreCmd(), a.restoreTestCmd(),
 		a.jobCmd(), a.destinationCmd(), a.notifyCmd(), a.testCmd(), a.doctorCmd(), a.serverCmd(), a.configCmd(), a.importV1Cmd(), a.scheduleCmd(), a.logsCmd(), a.versionCmd(),
 		a.updateCmd(), a.rollbackCmd(), a.uninstallCmd(), a.selfCheckCmd(), a.selfInstallCmd(), a.missingToolsCmd())
 	root.AddCommand(a.v1Commands()...)

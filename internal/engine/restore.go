@@ -219,6 +219,10 @@ func (e *Engine) locate(ctx context.Context, c config.Config, sec config.Secrets
 		}
 		list, err := e.list(ctx, p)
 		if err != nil {
+			others := slices.DeleteFunc(slices.Clone(c.Jobs[p.Job].Destinations), func(n string) bool { return n == p.Destination })
+			if r.Location.Server == "" && len(others) > 0 {
+				err = fmt.Errorf("%w; this job also keeps its backups in: %s", err, strings.Join(others, ", "))
+			}
 			return nil, err
 		}
 		if b.zip {
@@ -436,7 +440,7 @@ func (e *Engine) roles(ctx context.Context, targets []*target, create bool) erro
 	var all []string
 	targets = slices.DeleteFunc(slices.Clone(targets), func(t *target) bool { return t.Folder != "" })
 	for _, t := range targets {
-		if t.meta.Type != "" && family(t.meta.Type) != family(t.kind) {
+		if t.meta.Type != "" && dbdump.Family(t.meta.Type) != dbdump.Family(t.kind) {
 			return fmt.Errorf("%s is a %s backup and cannot be loaded into %s", runner.Clean(t.Database), t.meta.Type, t.kind)
 		}
 		roles, err := t.driver.MissingRoles(ctx, t.meta)
@@ -506,13 +510,6 @@ func (e *Engine) saveDump(t *target) (string, error) {
 		return "", err
 	}
 	return out.Name(), nil
-}
-
-func family(kind string) string {
-	if kind == "mariadb" {
-		return "mysql"
-	}
-	return kind
 }
 
 func (e *Engine) restoreDatabase(ctx context.Context, t *target, noSafety bool, work string, d *DBResult) {

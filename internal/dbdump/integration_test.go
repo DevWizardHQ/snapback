@@ -40,6 +40,23 @@ func open(t *testing.T, c Conn) Driver {
 	return d
 }
 
+func sameTables(t *testing.T, d Driver, from, to string) {
+	t.Helper()
+	want, err := d.Tables(ctx, from)
+	noErr(t, err)
+	got, err := d.Tables(ctx, to)
+	noErr(t, err)
+	if !slices.Equal(want, got) {
+		t.Errorf("the tables are %q, not %q", got, want)
+	}
+	switch d.(type) {
+	case *mysql, *postgres, *mongo:
+		if len(got) == 0 {
+			t.Error("no tables were found")
+		}
+	}
+}
+
 func roundTrip(t *testing.T, d Driver, from, to string, fingerprint func(db string) string) archive.DBMeta {
 	t.Helper()
 	meta, err := d.Inspect(ctx, from)
@@ -49,6 +66,7 @@ func roundTrip(t *testing.T, d Driver, from, to string, fingerprint func(db stri
 	noErr(t, d.Create(ctx, to, meta))
 	noErr(t, d.Load(ctx, to, &dump))
 	noErr(t, d.Settings(ctx, to, meta))
+	sameTables(t, d, from, to)
 	want, got := fingerprint(from), fingerprint(to)
 	if want == "" || got != want {
 		t.Errorf("restored data differs\nwant %s\ngot  %s", want, got)
@@ -120,6 +138,17 @@ INSERT INTO item (name) VALUES ('after trigger');
 				return strings.Join(out, "\n")
 			}
 			meta := roundTrip(t, d, srcDB, dstDB, fingerprint)
+			var dump bytes.Buffer
+			noErr(t, d.Dump(ctx, srcDB, &dump))
+			noErr(t, d.Drop(ctx, dstDB))
+			noErr(t, d.Create(ctx, dstDB, meta))
+			noErr(t, d.Load(ctx, dstDB, WithoutEvents(&dump)))
+			sameTables(t, d, srcDB, dstDB)
+			for table, want := range map[string]string{"events WHERE event_schema": "0", "routines WHERE routine_schema": "1"} {
+				if rows, err := m.query(ctx, "SELECT COUNT(*) FROM information_schema."+table+" = "+m.text(dstDB)); err != nil || rows[0] != want {
+					t.Errorf("%s: %v, %v", table, rows, err)
+				}
+			}
 			if meta.Collation != "utf8mb4_unicode_ci" {
 				t.Errorf("got %+v", meta)
 			}
@@ -141,7 +170,40 @@ INSERT INTO item (name) VALUES ('after trigger');
 			if err := d.Load(ctx, dstDB, strings.NewReader("SELECT 1;\nBROKEN SQL;\n")); err == nil {
 				t.Error("broken SQL gave no error")
 			}
+			if n := FreeSpace(ctx, d); n == 0 {
+				t.Error("no space where the data is")
+			}
+
+			_, err = m.query(ctx, "ALTER DATABASE "+m.ident(srcDB)+" CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
+			noErr(t, err)
+			dump.Reset()
+			noErr(t, d.Dump(ctx, srcDB, &dump))
+			if !strings.Contains(dump.String(), "\nALTER DATABASE "+m.ident(srcDB)) {
+				t.Error("the dump does not change its database, so this proves nothing")
+			}
+			noErr(t, d.Drop(ctx, srcDB))
+			noErr(t, d.Drop(ctx, dstDB))
+			noErr(t, d.Create(ctx, dstDB, meta))
+			noErr(t, d.Load(ctx, dstDB, &dump))
 		})
+	}
+}
+
+// The publisher does not exist: like pg_dump, the subscription is made without a connection.
+func TestPostgresCopyWithSubscription(t *testing.T) {
+	d := open(t, server(t, "SNAPBACK_TEST_POSTGRES"))
+	name := "snapback_test_sub'\"x"
+	drop := func() { noErr(t, DropCopy(ctx, d, name)) }
+	drop()
+	t.Cleanup(drop)
+	noErr(t, d.Create(ctx, name, archive.DBMeta{}))
+	noErr(t, d.Load(ctx, name, strings.NewReader(`CREATE SUBSCRIPTION "my sub" CONNECTION 'host=127.0.0.1 port=1 dbname=x' PUBLICATION p WITH (connect = false, slot_name = 'live');`)))
+	if d.Drop(ctx, name) == nil {
+		t.Error("a plain drop works, so this proves nothing")
+	}
+	drop()
+	if ok, err := d.Exists(ctx, name); err != nil || ok {
+		t.Errorf("there %v, %v", ok, err)
 	}
 }
 
@@ -181,6 +243,9 @@ GRANT SELECT ON item TO snapback_test_reader;
 	exec1(pgMaintenance, "ALTER DATABASE "+pgIdent(srcDB)+` SET default_transaction_read_only = on;`)
 	exec1(pgMaintenance, "ALTER DATABASE "+pgIdent(srcDB)+` SET app.motto = E'it''s\ttwo\nlines';`)
 	exec1(pgMaintenance, "ALTER ROLE snapback_test_reader IN DATABASE "+pgIdent(srcDB)+` SET work_mem = '8MB';`)
+	if n := FreeSpace(ctx, d); n == 0 {
+		t.Error("no space where the data is")
+	}
 	fingerprint := func(db string) string {
 		var out []string
 		for _, q := range []string{

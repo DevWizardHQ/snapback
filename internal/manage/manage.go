@@ -37,7 +37,9 @@ func New(eng *engine.Engine) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{Eng: eng, Binary: cronName(binary), Self: self, Updates: update.New(), Log: &Log{path: filepath.Join(eng.Paths.LogDir, "snapback.log"), limit: 10 << 20}}, nil
+	m := &Manager{Eng: eng, Binary: cronName(binary), Self: self, Updates: update.New(), Log: &Log{path: filepath.Join(eng.Paths.LogDir, "snapback.log"), limit: 10 << 20}}
+	eng.Output = func(what, text string) { m.Log.Write(what + " printed:\n" + text) }
+	return m, nil
 }
 
 func (m *Manager) Settings() (config.Config, config.Secrets, []string, error) {

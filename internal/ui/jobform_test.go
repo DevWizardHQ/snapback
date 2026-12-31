@@ -209,7 +209,7 @@ func TestDestinationInsideJobForm(t *testing.T) {
 	u := shopUI(t)
 	toDatabases(u, "blog").press("enter", "space", "enter").wait("Where to?").press("down", "enter").wait("New destination").typeText("second").press("enter", "enter", "enter")
 	u.wait("Bucket").typeText("b2").press("enter", "enter", "enter").wait("Access key ID").typeText("ID").press("enter").typeText("s3-secret").press("enter")
-	u.wait("Where to?", "▸ second").press("enter").wait("How often?").press("enter", "enter")
+	u.wait("Where to?", "▸ second").press("enter").wait("Copies protect").press("enter").wait("How often?").press("enter", "enter")
 	toSecret(u).wait("Backup password")
 	if got := u.job("blog").Destinations; !reflect.DeepEqual(got, []string{"second"}) {
 		t.Errorf("got %v", got)

@@ -21,8 +21,8 @@ type Pruner struct {
 	now     time.Time
 }
 
-func (e *Engine) Pruner(ctx context.Context, job string) (*Pruner, error) {
-	p, err := e.open(Location{Job: job})
+func (e *Engine) Pruner(ctx context.Context, l Location) (*Pruner, error) {
+	p, err := e.open(l)
 	if err != nil {
 		return nil, err
 	}
@@ -32,14 +32,14 @@ func (e *Engine) Pruner(ctx context.Context, job string) (*Pruner, error) {
 
 func (e *Engine) pruner(ctx context.Context, p place) (*Pruner, error) {
 	c, err := e.list(ctx, p)
-	return &Pruner{catalog: c, rules: p.config.Jobs[p.Job].Retention, now: e.Now()}, err
+	return &Pruner{catalog: c, rules: p.config.Jobs[p.Job].Rules(p.Destination), now: e.Now()}, err
 }
 
 func (p *Pruner) Rules() config.Retention { return p.rules }
 
 // PlanPrune changes nothing. Without rules it uses the job's saved ones.
-func (e *Engine) PlanPrune(ctx context.Context, job string, r *config.Retention) (retention.Plan, error) {
-	p, err := e.Pruner(ctx, job)
+func (e *Engine) PlanPrune(ctx context.Context, l Location, r *config.Retention) (retention.Plan, error) {
+	p, err := e.Pruner(ctx, l)
 	if err != nil {
 		return retention.Plan{}, err
 	}
@@ -56,7 +56,7 @@ func (p *Pruner) Plan(rules config.Retention) (retention.Plan, error) {
 	var good []retention.Backup
 	var leftovers []retention.Decision
 	for _, entry := range p.catalog.Entries {
-		b := retention.Backup{ID: entry.ID, Time: entry.Started, Size: entry.Size, Partial: entry.Result == manifest.Partial, Pinned: entry.Pinned}
+		b := entry.backup()
 		switch {
 		case entry.Broken == "":
 			good = append(good, b)
@@ -70,13 +70,16 @@ func (p *Pruner) Plan(rules config.Retention) (retention.Plan, error) {
 	return plan, nil
 }
 
-func (e *Engine) Prune(ctx context.Context, job string, plan retention.Plan) (int, error) {
+func (e *Engine) Prune(ctx context.Context, l Location, plan retention.Plan) (int, error) {
+	if l.Server != "" {
+		return 0, errors.New("only that server prunes its backups")
+	}
 	unlock, err := state.Lock(ctx, e.Paths, func() { e.step("check", Waiting) })
 	if err != nil {
 		return 0, err
 	}
 	defer unlock()
-	p, err := e.open(Location{Job: job})
+	p, err := e.open(l)
 	if err != nil {
 		return 0, err
 	}
@@ -112,8 +115,8 @@ func (e *Engine) pruneLocked(ctx context.Context, p place, plan retention.Plan) 
 	return deleted, nil
 }
 
-func (e *Engine) pruneSaved(ctx context.Context, c config.Config, sec config.Secrets, job string) (string, error) {
-	p, err := e.openLoaded(c, sec, Location{Job: job})
+func (e *Engine) pruneSaved(ctx context.Context, c config.Config, sec config.Secrets, l Location) (string, error) {
+	p, err := e.openLoaded(c, sec, l)
 	if err != nil {
 		return "", err
 	}
@@ -134,30 +137,52 @@ func (e *Engine) pruneSaved(ctx context.Context, c config.Config, sec config.Sec
 	return "", nil
 }
 
+// Pin holds in every destination of the job that has the backup.
 func (e *Engine) Pin(ctx context.Context, job, id string, on bool) error {
 	unlock, err := state.Lock(ctx, e.Paths, func() { e.step("check", Waiting) })
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	p, err := e.open(Location{Job: job})
+	c, sec, j, err := e.loadJob(job)
 	if err != nil {
 		return err
 	}
-	c, err := e.list(ctx, p)
-	if err != nil {
-		return e.safe(err)
+	done := false
+	var failed []error
+	for _, name := range j.Destinations {
+		err := e.pinIn(ctx, c, sec, Location{Destination: name, Job: job}, id, on)
+		if err == nil {
+			done = true
+		} else if !errors.Is(err, errNoBackup) {
+			failed = append(failed, fmt.Errorf("%s: %w", name, err))
+		}
 	}
-	entry, err := c.find(id)
+	if !done && len(failed) == 0 {
+		return missingBackup(id)
+	}
+	return e.safe(errors.Join(failed...))
+}
+
+func (e *Engine) pinIn(ctx context.Context, c config.Config, sec config.Secrets, l Location, id string, on bool) error {
+	p, err := e.openLoaded(c, sec, l)
+	if err != nil {
+		return err
+	}
+	list, err := e.list(ctx, p)
+	if err != nil {
+		return err
+	}
+	entry, err := list.find(id)
 	if err != nil {
 		return err
 	}
 	name := p.dir + "/" + entry.ID + manifest.PinExt
 	if on {
-		return e.safe(p.store.Put(ctx, name, []byte("pinned\n")))
+		return p.store.Put(ctx, name, []byte("pinned\n"))
 	}
 	if err := p.store.Delete(ctx, name); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		return e.safe(err)
+		return err
 	}
 	return nil
 }

@@ -20,6 +20,11 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/storage"
 )
 
+// incomplete means that there is a backup, but not all of it or not everywhere, or that it could not be tested.
+func incomplete(err error) bool {
+	return errors.Is(err, engine.ErrPartial) || errors.Is(err, engine.ErrCopy) || errors.Is(err, engine.ErrTestSkipped)
+}
+
 func timeText(t time.Time) string { return t.Local().Format("2006-01-02 15:04") }
 
 func (a *app) backupCmd() *cobra.Command {
@@ -45,7 +50,8 @@ func (a *app) backupCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		var failed, partial []string
+		var failed []string
+		var partial []error
 		for _, name := range manage.Sorted(cfg.Jobs) {
 			if !cfg.Jobs[name].Enabled {
 				continue
@@ -54,20 +60,19 @@ func (a *app) backupCmd() *cobra.Command {
 			if err == nil {
 				continue
 			}
-			text := name + ": " + err.Error()
-			if errors.Is(err, engine.ErrPartial) {
-				partial = append(partial, text)
+			if err = fmt.Errorf("%s: %w", name, err); incomplete(err) {
+				partial = append(partial, err)
 			} else {
-				failed = append(failed, text)
+				failed = append(failed, err.Error())
 			}
 		}
 		if len(failed) > 0 {
-			return errors.New(strings.Join(append(failed, partial...), "\n"))
+			for _, p := range partial {
+				failed = append(failed, p.Error())
+			}
+			return errors.New(strings.Join(failed, "\n"))
 		}
-		if len(partial) > 0 {
-			return fmt.Errorf("%s: %w", strings.Join(partial, "\n"), engine.ErrPartial)
-		}
-		return nil
+		return errors.Join(partial...)
 	}
 	return c
 }
@@ -290,10 +295,12 @@ func (a *app) pinCmd(on bool) *cobra.Command {
 
 func (a *app) pruneCmd() *cobra.Command {
 	var dry, yes bool
+	var destination string
 	var v1 []string
 	c := &cobra.Command{Use: "prune <job>", Short: "Delete backups no retention rule keeps", Args: cobra.MaximumNArgs(1)}
 	c.Flags().BoolVar(&dry, "dry-run", false, "only show what would be deleted")
 	c.Flags().BoolVar(&yes, "yes", false, "do not ask")
+	c.Flags().StringVar(&destination, "destination", "", "prune only this destination of the job")
 	c.Flags().StringArrayVar(&v1, "v1", nil, "delete this v1 ZIP instead (repeatable)")
 	c.RunE = func(c *cobra.Command, args []string) error {
 		job, err := a.oneJob(args)
@@ -313,13 +320,41 @@ func (a *app) pruneCmd() *cobra.Command {
 			a.say("Deleted %d v1 backups", len(v1))
 			return nil
 		}
-		return a.prune(c.Context(), job, dry, yes)
+		return a.pruneAll(c.Context(), job, destination, dry, yes)
 	}
 	return c
 }
 
-func (a *app) prune(ctx context.Context, job string, dry, yes bool) error {
-	plan, err := a.eng.PlanPrune(ctx, job, nil)
+func (a *app) pruneAll(ctx context.Context, job, only string, dry, yes bool) error {
+	c, _, err := a.settings()
+	if err != nil {
+		return err
+	}
+	places := c.Jobs[job].Destinations
+	if only != "" {
+		if !slices.Contains(places, only) {
+			return usage("job %s has no destination %s", job, only)
+		}
+		places = []string{only}
+	}
+	var failed []error
+	for _, name := range places {
+		if len(places) > 1 {
+			fmt.Fprintf(a.out, "%s:\n", name)
+		}
+		err := a.prune(ctx, engine.Location{Job: job, Destination: name}, dry, yes)
+		if errors.Is(err, errCancelled) || ctx.Err() != nil {
+			return err
+		}
+		if err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", name, err))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+func (a *app) prune(ctx context.Context, at engine.Location, dry, yes bool) error {
+	plan, err := a.eng.PlanPrune(ctx, at, nil)
 	if err != nil {
 		return err
 	}
@@ -330,8 +365,12 @@ func (a *app) prune(ctx context.Context, job string, dry, yes bool) error {
 	if err := a.confirm(ctx, yes, fmt.Sprintf("Delete %d backups for good?", count)); err != nil {
 		return err
 	}
-	n, err := a.eng.Prune(ctx, job, plan)
-	a.say("Deleted %d backups of %s", n, job)
+	n, err := a.eng.Prune(ctx, at, plan)
+	where := ""
+	if at.Destination != "" {
+		where = " in " + at.Destination
+	}
+	a.say("Deleted %d backups of %s%s", n, at.Job, where)
 	return err
 }
 
