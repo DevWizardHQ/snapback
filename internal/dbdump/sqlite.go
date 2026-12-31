@@ -71,9 +71,12 @@ func (s *sqlite) open(db string) (string, fs.FileInfo, error) {
 		return "", nil, err
 	}
 	defer f.Close()
+	if st.Size() == 0 {
+		return path, st, nil // a new database without tables
+	}
 	head := make([]byte, len(sqliteHeader))
 	if _, err := io.ReadFull(f, head); err != nil || string(head) != sqliteHeader {
-		return "", nil, fmt.Errorf("%s is not a SQLite database", db)
+		return "", nil, fmt.Errorf("%s is not a SQLite database; if it is a damaged one, move it away first", db)
 	}
 	return path, st, nil
 }
@@ -122,7 +125,7 @@ func (s *sqlite) Inspect(_ context.Context, db string) (archive.DBMeta, error) {
 }
 
 func (s *sqlite) Dump(ctx context.Context, db string, w io.Writer) error {
-	path, _, err := s.open(db)
+	path, st, err := s.open(db)
 	if err != nil {
 		return err
 	}
@@ -134,10 +137,11 @@ func (s *sqlite) Dump(ctx context.Context, db string, w io.Writer) error {
 	copied := filepath.Join(dir, "copy")
 	quoted := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(copied) + `"`
 	var said bytes.Buffer
-	if err := s.run.Run(ctx, runner.Cmd{Name: "sqlite3", Args: []string{path, ".timeout 60000", ".backup " + quoted}, Stdout: &said}); err != nil {
+	// Without a read that stays open, .backup begins again after each write of another program.
+	if err := s.run.Run(ctx, runner.Cmd{Name: "sqlite3", Args: []string{path, ".timeout 60000", "BEGIN; SELECT 1 FROM sqlite_master LIMIT 1;", ".backup " + quoted}, Stdout: &said}); err != nil {
 		return err
 	}
-	if _, _, err := s.open(copied); err != nil {
+	if _, got, err := s.open(copied); err != nil || got.Size() == 0 && st.Size() > 0 {
 		return fmt.Errorf("sqlite3 made no copy: %s", strings.TrimSpace(said.String()))
 	}
 	f, err := os.Open(copied)

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -289,16 +290,20 @@ func (f *jobFlags) applySources(j *config.Job) error {
 		if err != nil {
 			return err
 		}
-		if s.Type == "" && f.db.Type == "" {
+		kind := cmp.Or(f.db.Type, f.found.Type, s.Type)
+		if kind == "" {
 			return usage("a new database source needs --type %s", databaseTypes)
 		}
-		if s.Type == "" {
-			s.Type = f.db.Type
-			if s.Type != "sqlite" && f.db.Container == "" {
+		if family(kind) != family(s.Type) {
+			if s.Type != "" && f.source == "" {
+				return usage("source %s is %s, not %s; use --source NEW_NAME to add another one, or --source %s to change this one", s.Name, s.Type, kind, s.Name)
+			}
+			*s = config.Source{Name: s.Name}
+			if kind != "sqlite" {
 				s.Host = f.db.Host
 			}
 		}
-		set(f, "type", &s.Type, f.db.Type)
+		s.Type = kind
 		if f.changed("container") {
 			s.Container = f.db.Container
 			s.Host, s.Port, s.Socket = "", 0, ""
@@ -333,6 +338,13 @@ func (f *jobFlags) applySources(j *config.Job) error {
 		return usage("say what to back up: --type and --database for a database, --path for files")
 	}
 	return nil
+}
+
+func family(kind string) string {
+	if kind == "mariadb" {
+		return "mysql"
+	}
+	return kind
 }
 
 // pick finds the source the flags are about, or adds a new one.

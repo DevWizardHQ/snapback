@@ -2,6 +2,7 @@ package dbdump
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DevWizardHQ/snapback/internal/runner"
 )
@@ -103,6 +105,7 @@ func TestMongoURI(t *testing.T) {
 		"mongodb://localhost/?directConnection=true&serverSelectionTimeoutMS=15000":                                     {},
 		"mongodb://u%40x:p%20%2B%25%2F@db:27018/?authSource=admin&directConnection=true&serverSelectionTimeoutMS=15000": {Host: "db", Port: 27018, User: "u@x", Password: "p +%/"},
 		"mongodb+srv://u:p@c.example.net/?authSource=admin&serverSelectionTimeoutMS=15000&tls=true":                     {Host: "mongodb+srv://c.example.net/?tls=true", User: "u", Password: "p"},
+		"mongodb://u:p@db/shop?serverSelectionTimeoutMS=15000":                                                          {Host: "mongodb://db/shop", User: "u", Password: "p"},
 		"mongodb://%2Ftmp%2Fmongodb-27017.sock/?directConnection=true&serverSelectionTimeoutMS=15000":                   {Socket: "/tmp/mongodb-27017.sock"},
 		"mongodb://a:1,b:2/?replicaSet=r&serverSelectionTimeoutMS=15000":                                                {Host: "mongodb://a:1,b:2/?replicaSet=r"},
 	} {
@@ -281,5 +284,119 @@ func TestSQLiteRefuses(t *testing.T) {
 	}
 	if ok, err := d.CanCreate(ctx, "/nowhere/x.db"); ok || err == nil {
 		t.Errorf("got %v, %v", ok, err)
+	}
+}
+
+// redisFake is a Redis in a container that runs with one persistence setting and starts with another.
+type redisFake struct {
+	running, atStart string
+	disk             string
+	failOn           map[string]error
+	did              []string
+}
+
+func (r *redisFake) reply(c call, out io.Writer) error {
+	say := func(s string) error { _, err := io.WriteString(out, s+"\n"); return err }
+	if f := strings.Fields(c.args); c.name == "docker" && (f[0] == "stop" || f[0] == "start" || f[0] == "cp") {
+		r.did = append(r.did, f[0])
+		if f[0] == "start" {
+			r.running = r.atStart
+		}
+		return r.failOn[f[0]]
+	}
+	switch {
+	case strings.Contains(c.args, "AutoRemove"):
+		return say("false")
+	case strings.Contains(c.args, "PING"):
+		return say("PONG")
+	case strings.Contains(c.args, "INFO"):
+		return say("role:master\ncluster_enabled:0")
+	case strings.Contains(c.args, "stat -f"):
+		return say(r.disk)
+	case strings.Contains(c.args, "stat"):
+		return say("999 999")
+	}
+	for name, value := range map[string]string{"dir": "/data", "dbfilename": "dump.rdb", "appendonly": r.running, "appendfilename": "a.aof", "appenddirname": "aofdir"} {
+		if strings.HasSuffix(c.args, "GET "+name) {
+			return say(name + "\n" + value)
+		}
+	}
+	return say("true")
+}
+
+func TestRedisIsStartedAgainWhateverHappens(t *testing.T) {
+	r := &redisFake{running: "no", atStart: "no", failOn: map[string]error{"cp": errors.New("disk is full")}}
+	d := driver(t, Conn{Type: "redis", Container: "c"}, &fake{reply: r.reply})
+	err := d.Load(ctx, RedisName, bytes.NewReader(rdb(t)))
+	if err == nil || errors.Is(err, ErrUntouched) || !reflect.DeepEqual(r.did, []string{"stop", "cp", "start"}) {
+		t.Errorf("got %v, %v", r.did, err)
+	}
+}
+
+func TestRedisInMemoryOnly(t *testing.T) {
+	r := &redisFake{running: "no", atStart: "no", disk: "tmpfs"}
+	err := driver(t, Conn{Type: "redis", Container: "c"}, &fake{reply: r.reply}).Load(ctx, RedisName, bytes.NewReader(rdb(t)))
+	if !errors.Is(err, ErrRedisStop) || r.did != nil {
+		t.Errorf("got %v, %v", r.did, err)
+	}
+}
+
+func TestRedisThatWasNotTouched(t *testing.T) {
+	r := &redisFake{running: "no", atStart: "no"}
+	d := driver(t, Conn{Type: "redis", Container: "c"}, &fake{reply: r.reply})
+	if err := d.Load(ctx, RedisName, strings.NewReader("no snapshot")); !errors.Is(err, ErrUntouched) || r.did != nil {
+		t.Errorf("got %v, %v", r.did, err)
+	}
+}
+
+func TestRedisThatStartsWithOtherSettings(t *testing.T) {
+	r := &redisFake{running: "no", atStart: "yes"}
+	f := &fake{reply: r.reply}
+	noErr(t, driver(t, Conn{Type: "redis", Container: "c"}, f).Load(ctx, RedisName, bytes.NewReader(rdb(t))))
+	if !reflect.DeepEqual(r.did, []string{"stop", "cp", "start", "stop", "cp", "start"}) {
+		t.Fatalf("got %v", r.did)
+	}
+	var last string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c.args, "cp ") {
+			last = c.stdin
+		}
+	}
+	if !strings.Contains(last, "a.aof.manifest") {
+		t.Error("the append-only file was not replaced")
+	}
+}
+
+func TestSQLiteThatIsAlwaysBusy(t *testing.T) {
+	path := sqliteFile(t, "busy.db", "PRAGMA journal_mode=WAL; CREATE TABLE t (x); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<40000) INSERT INTO t SELECT randomblob(1000) FROM n;")
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = exec.Command("sqlite3", path, ".timeout 5000", "INSERT INTO t VALUES (1);").Run()
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	d, err := Open(Conn{Type: "sqlite", TempDir: t.TempDir()}, runner.New(runner.NewRedactor()))
+	noErr(t, err)
+	limited, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	noErr(t, d.Dump(limited, path, io.Discard))
+}
+
+func TestSQLiteEmptyFileExists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new.db")
+	noErr(t, os.WriteFile(path, nil, 0o600))
+	d, err := Open(Conn{Type: "sqlite", TempDir: t.TempDir(), Known: []string{path}}, runner.New(runner.NewRedactor()))
+	noErr(t, err)
+	ok, err := d.Exists(ctx, path)
+	if list, _ := d.List(ctx); !ok || err != nil || len(list) != 1 {
+		t.Errorf("got %v, %v, %v", ok, err, list)
 	}
 }

@@ -162,6 +162,16 @@ esac
 			noErr(t, err)
 			r.plan = p
 			redisRoundTrip(t, r, func() { system("stop"); system("start") })
+
+			var dump bytes.Buffer
+			noErr(t, r.Dump(ctx, RedisName, &dump))
+			fillRedis(t, r, "newer")
+			other := map[string]string{"no": "yes", "yes": "no"}[appendOnly]
+			_, err = r.ask(ctx, "CONFIG", "SET", "appendonly", other)
+			noErr(t, err)
+			r.plan.appendOnly = other == "yes"
+			noErr(t, r.Load(ctx, RedisName, &dump))
+			redisHas(t, r, "third")
 		})
 	}
 }
@@ -180,16 +190,17 @@ func TestInContainers(t *testing.T) {
 		t.Skip("SNAPBACK_TEST_DOCKER is not set")
 	}
 	const pw = `p"a's $x %41`
+	const plain = "p-$x %41" // these images themselves do not take a password with quotes
 	aof := []string{"--appendonly", "yes", "--requirepass", pw}
 	for i, c := range []struct {
 		image string
 		env   []string
 		args  []string
 	}{
-		{"mysql:8.4", []string{"MYSQL_ROOT_PASSWORD=" + pw}, nil},
+		{"mysql:8.4", []string{"MYSQL_ROOT_PASSWORD=" + plain}, nil},
 		{"mariadb:11", []string{"MARIADB_ROOT_PASSWORD=" + pw}, nil},
 		{"postgres:17-alpine", []string{"POSTGRES_PASSWORD=" + pw, "POSTGRES_USER=owner"}, nil},
-		{"mongo:8", []string{"MONGO_INITDB_ROOT_USERNAME=root", "MONGO_INITDB_ROOT_PASSWORD=" + pw}, nil},
+		{"mongo:8", []string{"MONGO_INITDB_ROOT_USERNAME=root", "MONGO_INITDB_ROOT_PASSWORD=" + plain}, nil},
 		{"redis:6-alpine", nil, aof},
 		{"redis:7-alpine", nil, []string{"--requirepass", pw}},
 		{"redis:8", nil, aof},
@@ -207,12 +218,18 @@ func TestInContainers(t *testing.T) {
 			all, err := Containers(ctx, runner.New(runner.NewRedactor()))
 			noErr(t, err)
 			at := slices.IndexFunc(all, func(f Container) bool { return f.Name == name })
-			if at < 0 || all[at].Password != pw {
+			if at < 0 || all[at].Password != pw && all[at].Password != plain {
 				t.Fatalf("got %+v", all)
 			}
 			conn := Conn{Type: all[at].Type, Container: name, User: all[at].User, Password: all[at].Password, TempDir: t.TempDir()}
-			d, err := Open(conn, runner.New(runner.NewRedactor(pw)))
+			d, err := Open(conn, runner.New(runner.NewRedactor(pw, plain)))
 			noErr(t, err)
+			t.Cleanup(func() {
+				if t.Failed() {
+					out, _ := exec.Command("docker", "logs", "--tail", "30", name).CombinedOutput()
+					t.Logf("the log of %s:\n%s", c.image, out)
+				}
+			})
 			noErr(t, d.Tools())
 			for stop := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
 				if err = d.Ping(ctx); err == nil {

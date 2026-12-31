@@ -63,3 +63,57 @@ func TestJobsWithoutAccount(t *testing.T) {
 		t.Errorf("got %q", w.DB.Data)
 	}
 }
+
+func TestRestoreIntoAServerNeedsItsType(t *testing.T) {
+	w := newWorld(t)
+	w.backedUp()
+	w.DB.Data["shop"] = "newer"
+	for _, flag := range [][]string{{"--db-container", "test"}, {"--db-host", "10.0.0.2"}, {"--db-port", "3307"}, {"--db-socket", "/s"}, {"--db-user", "x"}, {"--db-password-file", w.file("x")}} {
+		r := w.do(nil, append([]string{"restore", "shop", "--db", "shop", "--overwrite", "--yes"}, flag...)...)
+		if r.code != 2 || !strings.Contains(r.err, "--db-type") {
+			t.Errorf("%v: got %+v", flag, r)
+		}
+	}
+	if w.DB.Data["shop"] != "newer" {
+		t.Error("the job's own database was replaced")
+	}
+	if r := w.do(nil, "restore", "shop", "--files", "/", "--to", t.TempDir(), "--db-to", "x", "--yes"); r.code != 2 {
+		t.Errorf("got %+v", r)
+	}
+}
+
+func TestRestoreNamesTheServer(t *testing.T) {
+	w := newWorld(t)
+	w.backedUp()
+	w.tty = true
+	if r := w.do(typed("n"), "restore", "shop", "--db", "shop:copy"); !strings.Contains(r.err, "mysql, bob@localhost") {
+		t.Errorf("got %+v", r)
+	}
+	if r := w.do(typed("n"), "restore", "shop", "--db", "shop:copy", "--db-type", "mongodb", "--db-container", "box"); !strings.Contains(r.err, "mongodb, container box") {
+		t.Errorf("got %+v", r)
+	}
+}
+
+func TestEditDoesNotTurnASourceIntoAnother(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	was := w.source("shop")
+	w.Run.Docker = testkit.Container("pg", "postgres:17", "POSTGRES_PASSWORD=container-secret")
+	for _, args := range [][]string{{"--type", "redis"}, {"--container", "pg"}} {
+		r := w.do(nil, append([]string{"job", "edit", "shop"}, args...)...)
+		if r.code != 2 || !strings.Contains(r.err, "--source") {
+			t.Errorf("%v: got %+v", args, r)
+		}
+	}
+	if got := w.source("shop"); !reflect.DeepEqual(got, was) {
+		t.Errorf("got %+v", got)
+	}
+	w.ok("job", "edit", "shop", "--type", "mariadb")
+	if got := w.source("shop"); got.Type != "mariadb" || got.User != "bob" {
+		t.Errorf("got %+v", got)
+	}
+	w.ok("job", "edit", "shop", "--source", "db", "--type", "sqlite", "--database", "/srv/a.db")
+	if got := w.source("shop"); !reflect.DeepEqual(got, config.Source{Name: "db", Type: "sqlite", Databases: []string{"/srv/a.db"}}) {
+		t.Errorf("got %+v", got)
+	}
+}

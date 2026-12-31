@@ -99,10 +99,14 @@ func (r RestoreRequest) check() error {
 		if t.As == "" {
 			t.As = t.Database
 		}
-		if seen[t.As] {
+		name := t.As
+		if t.Conn == nil && t.As == dbdump.RedisName {
+			name = t.Source + "/" + t.As // every Redis has the same name
+		}
+		if seen[name] {
 			return fmt.Errorf("two databases would be restored as %q", t.As)
 		}
-		seen[t.As] = true
+		seen[name] = true
 	}
 	return nil
 }
@@ -550,6 +554,7 @@ func (e *Engine) restoreDatabase(ctx context.Context, t *target, noSafety bool, 
 	}
 	d.Err = err
 	switch {
+	case errors.Is(err, dbdump.ErrUntouched):
 	case d.SafetyFile != "":
 		e.rollBack(ctx, t, d)
 	case created:

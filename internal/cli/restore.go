@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -72,6 +73,16 @@ func (a *app) restore(ctx context.Context, f *restoreFlags, args []string) error
 	}
 	if len(r.Files) > 0 && (r.Dir != "") == r.InPlace {
 		return usage("for files use either --to FOLDER or --in-place")
+	}
+	if f.conn.Type == "" {
+		for _, n := range []string{"container", "host", "port", "socket", "user", "password-file", "password-stdin"} {
+			if f.cmd.Flags().Changed("db-" + n) {
+				return usage("--db-%s names another server, so it needs --db-type as well", n)
+			}
+		}
+	}
+	if f.folder != "" && len(f.databases) == 0 {
+		return usage("--db-to is for databases; name them with --db")
 	}
 	job := ""
 	if len(args) > 0 || r.LocalFile == "" {
@@ -216,7 +227,7 @@ func (a *app) confirmRestore(ctx context.Context, f *restoreFlags) error {
 			fmt.Fprintf(a.errOut, "  database %s as a file in %s\n", t.Database, t.Folder)
 			continue
 		}
-		fmt.Fprintf(a.errOut, "  database %s as %s\n", t.Database, t.As)
+		fmt.Fprintf(a.errOut, "  database %s as %s%s\n", t.Database, t.As, a.server(f.req.Location.Job, t))
 	}
 	for _, p := range f.req.Files {
 		to := f.req.Dir
@@ -238,6 +249,27 @@ func (a *app) confirmRestore(ctx context.Context, f *restoreFlags) error {
 		}
 	}
 	return nil
+}
+
+func (a *app) server(job string, t engine.DBTarget) string {
+	c := t.Conn
+	if c == nil {
+		saved, err := a.eng.Connection(job, t.Source)
+		if err != nil {
+			return ""
+		}
+		c = &saved
+	}
+	at := cmp.Or(c.Host, c.Socket)
+	switch {
+	case c.Type == "sqlite":
+		return ""
+	case c.Container != "":
+		at = "container " + c.Container
+	case c.User != "":
+		at = c.User + "@" + at
+	}
+	return fmt.Sprintf(" (%s, %s)", c.Type, at)
 }
 
 // tryRestore asks for what is missing and tries again, once for each reason.
