@@ -39,7 +39,9 @@ func (p *pager) Update(msg tea.Msg) (screen, tea.Cmd) {
 			return p, c.cmd
 		}
 	}
-	p.toEnd = p.toEnd && !scrollBy(&p.scroll, k.String(), p.page)
+	if scrollBy(&p.scroll, k.String(), p.page) {
+		p.toEnd = false
+	}
 	return p, nil
 }
 

@@ -186,6 +186,9 @@ func (u *uiTest) settle() {
 	}
 }
 
+// prepare is set by tests that need more of a manager.
+var prepare = func(*manage.Manager) {}
+
 func newManager(t *testing.T, w *testkit.World) *manage.Manager {
 	t.Helper()
 	eng, err := w.Engine()
@@ -193,6 +196,7 @@ func newManager(t *testing.T, w *testkit.World) *manage.Manager {
 	m, err := manage.New(eng)
 	must(t, err)
 	m.Binary = "/usr/local/bin/snapback"
+	prepare(m)
 	return m
 }
 

@@ -38,6 +38,7 @@ type dashboard struct {
 	table   table
 	jobs    []manage.Status
 	err     error
+	newer   string          // a version to update to
 	moved   bool            // this machine is not the one the settings were made on
 	pending map[string]bool // jobs that Snapback 1 still does
 	clock   int
@@ -54,14 +55,30 @@ func (d *dashboard) Leave() string { return "" }
 
 func (d *dashboard) Init() tea.Cmd {
 	d.asked, d.pending = "", map[string]bool{}
-	tick := d.read()
+	look, tick := d.look(), d.read()
 	for _, s := range d.jobs {
 		d.pending[s.Name] = pendingV1(d.u, s) != nil
 	}
-	return tea.Batch(tick, d.count())
+	return tea.Batch(look, tick, d.count())
+}
+
+type lookedMsg struct{}
+
+// look asks once a day whether there is a newer version.
+func (d *dashboard) look() tea.Cmd {
+	m := d.u.m
+	if _, due := m.KnownUpdate(); due && d.u.now().Sub(d.u.looked) > time.Minute {
+		d.u.looked = d.u.now()
+		return d.u.tasks.aside(5*time.Second, func(ctx context.Context) tea.Msg {
+			_ = m.LookForUpdate(ctx)
+			return lookedMsg{}
+		})
+	}
+	return nil
 }
 
 func (d *dashboard) read() tea.Cmd {
+	d.newer, _ = d.u.m.KnownUpdate()
 	d.jobs, d.err = d.u.m.Overview(d.u.now())
 	if c, _, _, err := d.u.m.Settings(); err == nil {
 		d.moved = d.u.m.Eng.IdentityChanged(c)
@@ -183,8 +200,10 @@ func (d *dashboard) Update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tickMsg:
 		if msg.id == d.clock {
-			return d, tea.Batch(d.read(), d.count())
+			return d, tea.Batch(d.look(), d.read(), d.count())
 		}
+	case lookedMsg:
+		d.newer, _ = d.u.m.KnownUpdate()
 	case loaded[int]:
 		if msg.ID != d.loading || errors.Is(msg.Err, context.Canceled) {
 			return d, nil
@@ -216,6 +235,8 @@ func (d *dashboard) key(k string) tea.Cmd {
 		return push(newLogs(d.u))
 	case "i":
 		return push(newServer(d.u))
+	case "u":
+		return push(newUpdate(d.u))
 	}
 	s := d.selected()
 	if s == nil {
@@ -263,7 +284,7 @@ func edit(u *env, s manage.Status) tea.Cmd {
 }
 
 func (d *dashboard) Keys() []key.Binding {
-	common := []key.Binding{bind("n", "New job"), bind("s", "Settings"), bind("l", "Logs"), bind("q", "Quit")}
+	common := []key.Binding{bind("n", "New job"), bind("s", "Settings"), bind("l", "Logs"), bind("u", "Update"), bind("q", "Quit")}
 	if d.moved {
 		common = append([]key.Binding{bind("i", "Server")}, common...)
 	}
@@ -319,6 +340,9 @@ func (d *dashboard) view(width, height int) string {
 	var top, bottom []string
 	if d.moved {
 		top = append(top, " "+warn("Nothing is pruned, because this is another machine than before. Press i."))
+	}
+	if d.newer != "" && d.u.installed == "" {
+		top = append(top, " "+accent.Render("Version "+clean(d.newer)+" is available: press u"))
 	}
 	if len(d.jobs) == 0 {
 		return strings.Join(append(top, "", "   No jobs yet. A job says what to back up, where to and when.", "", "   Press n to make one."), "\n")

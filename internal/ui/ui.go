@@ -24,6 +24,9 @@ const (
 	tooSmall                = "Make this window larger (at least 60×15)"
 )
 
+// ErrRestart asks the caller to start the program again, because it was replaced.
+var ErrRestart = errors.New("restart")
+
 var errInternal = errors.New("Snapback has a defect and stopped; the log has the details: snapback logs")
 
 type screen interface {
@@ -45,12 +48,14 @@ type escaping interface {
 
 // env is what every screen shares.
 type env struct {
-	m       *manage.Manager
-	tasks   *tasks
-	now     func() time.Time
-	kept    map[string]kept
-	changes int    // grows when backups may have changed
-	made    string // a new job, which the dashboard selects
+	m         *manage.Manager
+	tasks     *tasks
+	now       func() time.Time
+	kept      map[string]kept
+	installed string    // the version that replaced this one while it ran
+	looked    time.Time // when a newer version was last looked for
+	changes   int       // grows when backups may have changed
+	made      string    // a new job, which the dashboard selects
 }
 
 type (
@@ -59,6 +64,7 @@ type (
 	popMsg     struct{}
 	replaceMsg struct{ s screen }
 	homeMsg    struct{ next bool }
+	restartMsg struct{}
 	question   struct {
 		text, yes string // without yes it is only a message, gone with the next key
 		then      tea.Cmd
@@ -112,6 +118,7 @@ type root struct {
 	asking        *question
 	err           error
 	quit          func()
+	restart       bool
 	overflow      func(string) // set by tests
 }
 
@@ -184,6 +191,9 @@ func (r *root) Update(msg tea.Msg) (m tea.Model, cmd tea.Cmd) {
 	case homeMsg:
 		r.stack = firstScreens(r.env, msg.next)
 		return r, r.enter()
+	case restartMsg:
+		r.restart = true
+		return r, tea.Quit
 	case question:
 		r.asking = &msg
 		return r, nil
@@ -414,6 +424,8 @@ func run(ctx context.Context, r *root, in io.Reader, out io.Writer, options ...t
 		return r.err
 	case ctx.Err() != nil:
 		return errors.New("stopped")
+	case r.restart:
+		return ErrRestart
 	}
 	return err
 }

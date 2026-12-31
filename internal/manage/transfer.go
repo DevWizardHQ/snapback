@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"time"
@@ -104,6 +105,7 @@ func (m *Manager) ReadExport(file, password string) (*Bundle, error) {
 func (m *Manager) Load(ctx context.Context, b *Bundle) error {
 	err := m.Eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
 		*c = b.Config
+		c.Jobs = maps.Clone(b.Jobs)
 		for name, j := range c.Jobs {
 			if j.Enabled {
 				j.Since = m.Eng.Now().UTC().Truncate(time.Second)

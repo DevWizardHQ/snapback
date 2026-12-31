@@ -6,6 +6,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -75,6 +76,28 @@ func (t *tasks) run(ctx context.Context, f func(context.Context) error) (err err
 		return ctx.Err()
 	}
 	return f(ctx)
+}
+
+// aside runs something small beside the other work. Nothing waits for it, except the end of the program.
+func (t *tasks) aside(limit time.Duration, f func(context.Context) tea.Msg) tea.Cmd {
+	return func() (msg tea.Msg) {
+		t.mu.Lock()
+		if t.closed {
+			t.mu.Unlock()
+			return nil
+		}
+		t.work.Add(1)
+		t.mu.Unlock()
+		defer t.work.Done()
+		defer func() {
+			if p := recover(); p != nil {
+				_ = t.report(fmt.Sprintf("%v\n%s", p, debug.Stack()))
+			}
+		}()
+		ctx, cancel := context.WithTimeout(t.ctx, limit)
+		defer cancel()
+		return f(ctx)
+	}
 }
 
 // load runs f in the background. The screen compares the ID, so an answer that comes too late is ignored.

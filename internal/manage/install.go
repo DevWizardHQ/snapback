@@ -2,6 +2,7 @@ package manage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -110,4 +111,48 @@ func (e *Earlier) Text() string {
 	}
 	return fmt.Sprintf("Version %s comes back. It cannot read the present settings, so the settings of %s come back too: "+
 		"jobs, passwords and destinations changed since then are lost to it. The present settings are kept beside them.", e.Version, e.When.Local().Format(time.DateOnly))
+}
+
+const lookEvery = 24 * time.Hour
+
+type looked struct {
+	At      time.Time `json:"at"`
+	Version string    `json:"version,omitempty"`
+}
+
+func (m *Manager) lookedFile() string { return filepath.Join(m.Eng.Paths.StateDir, "update.json") }
+
+func (m *Manager) looked() (l looked) {
+	if b, err := os.ReadFile(m.lookedFile()); err == nil {
+		_ = json.Unmarshal(b, &l)
+	}
+	return l
+}
+
+// KnownUpdate is the newer version found by the last look, or empty. due tells that a day has passed since.
+func (m *Manager) KnownUpdate() (version string, due bool) {
+	l := m.looked()
+	if update.Newer(l.Version, engine.Version) {
+		version = l.Version
+	}
+	age := m.Eng.Now().Sub(l.At)
+	return version, age < 0 || age >= lookEvery
+}
+
+// LookForUpdate asks once. A failure counts too, so that a server without internet is not slowed down again.
+func (m *Manager) LookForUpdate(ctx context.Context) error {
+	r, err := m.FindUpdate(ctx)
+	if errors.Is(err, update.ErrOwnBuild) {
+		return nil
+	}
+	l := m.looked()
+	l.At = m.Eng.Now()
+	if err == nil {
+		l.Version = ""
+		if r != nil {
+			l.Version = r.Version
+		}
+	}
+	b, jsonErr := json.Marshal(l)
+	return errors.Join(err, jsonErr, config.WriteFile(m.lookedFile(), b))
 }

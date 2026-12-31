@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/engine"
@@ -191,6 +192,11 @@ func TestExportImport(t *testing.T) {
 	u := newUI(t, w).wait("Load an exported settings file").press("down", "down", "enter").wait("Settings file").typeText(file).press("enter")
 	u.wait("Password").typeText("wrong").press("enter").wait("does not open").typeText("export-secret-export-secret").press("enter").wait("Load these settings?").press("enter").wait("KEPT", "shop")
 	c2, s2 := w.Settings()
+	for _, c := range []config.Config{c, c2} {
+		j := c.Jobs["shop"]
+		j.Since = time.Time{}
+		c.Jobs["shop"] = j
+	}
 	if !reflect.DeepEqual(c, c2) || !reflect.DeepEqual(s, s2) {
 		t.Errorf("got  %+v\nwant %+v", c2, c)
 	}

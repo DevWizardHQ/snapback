@@ -58,6 +58,11 @@ func safeRedirect(r *http.Request, via []*http.Request) error {
 	return nil
 }
 
+// Newer tells whether a release is newer than the installed one.
+func Newer(version, installed string) bool {
+	return isRelease(installed) && isRelease(version) && semver.Compare("v"+version, "v"+installed) > 0
+}
+
 func isRelease(version string) bool {
 	return semver.IsValid("v"+version) && !strings.HasSuffix(version, "-dev")
 }

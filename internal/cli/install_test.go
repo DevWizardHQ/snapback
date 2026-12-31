@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/testkit"
+	"github.com/DevWizardHQ/snapback/internal/ui"
 )
 
 // released has version 2.0.0 in ~/bin, and 2.0.1 to update to.
@@ -133,5 +136,18 @@ func TestUninstallCommand(t *testing.T) {
 	}
 	if _, err := os.Stat(w.Paths().ConfigDir); err == nil {
 		t.Error("the settings are still there")
+	}
+}
+
+func TestUIStartsAgain(t *testing.T) {
+	w, program, _ := released(t)
+	w.tty = true
+	t.Setenv("TERM", "xterm")
+	oldUI, oldStart, started := openUI, startAgain, ""
+	t.Cleanup(func() { openUI, startAgain = oldUI, oldStart })
+	openUI = func(context.Context, *manage.Manager, io.Reader, io.Writer) error { return ui.ErrRestart }
+	startAgain = func(p string) error { started = p; return nil }
+	if w.ok(); started != program {
+		t.Errorf("started %q", started)
 	}
 }

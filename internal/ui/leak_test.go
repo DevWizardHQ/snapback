@@ -11,7 +11,7 @@ func TestNoGoroutineLeaks(t *testing.T) {
 	backup(t, u, "shop")
 	ways := [][]string{
 		{"n", "esc"}, {"e", "enter", "esc", "esc"}, {"l", "/", "esc", "esc"}, {"p", "esc"}, {"r", "enter", "esc", "esc"},
-		{"enter", "enter", "esc", "x", "esc", "esc"},
+		{"enter", "enter", "esc", "x", "esc", "esc"}, {"u", "esc"},
 		{"s", "enter", "enter", "esc", "esc", "down", "enter", "n", "esc", "esc", "esc"},
 		{"s", "down", "down", "enter", "r", "esc", "esc", "down", "enter", "esc", "down", "enter", "esc", "down", "enter", "esc", "esc"},
 	}

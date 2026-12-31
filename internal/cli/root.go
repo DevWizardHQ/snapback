@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -30,6 +31,7 @@ var (
 	newEngine    = engine.New
 	newManager   = manage.New
 	openUI       = ui.Run
+	startAgain   = func(program string) error { return syscall.Exec(program, os.Args, os.Environ()) }
 	errCancelled = errors.New("cancelled, nothing was changed")
 	errReported  = errors.New("")
 )
@@ -105,7 +107,11 @@ func (a *app) root() *cobra.Command {
 			if _, _, err := a.settings(); err != nil && !errors.Is(err, config.ErrNoConfig) {
 				return err
 			}
-			return openUI(c.Context(), a.m, a.in, a.out)
+			err := openUI(c.Context(), a.m, a.in, a.out)
+			if errors.Is(err, ui.ErrRestart) {
+				return startAgain(a.m.Self)
+			}
+			return err
 		},
 	}
 	root.CompletionOptions.HiddenDefaultCmd = true
