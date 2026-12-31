@@ -19,7 +19,8 @@ func (s stub) Leave() string                    { return "" }
 func firstScreen(u *env) screen                       { return newDashboard(u) }
 func newJobForm(*env, string) screen                  { return stub{"job form"} }
 func newProof(*env, string) screen                    { return stub{"proof"} }
-func newSettings(*env) screen                         { return stub{"settings"} }
+func newExport(*env) screen                           { return stub{"export"} }
+func newImport(*env) screen                           { return stub{"import"} }
 func newLogs(*env) screen                             { return stub{"logs"} }
 func newServer(*env) screen                           { return stub{"server"} }
 func newJob(*env, engine.Location) screen             { return stub{"job"} }

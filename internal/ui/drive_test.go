@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +44,12 @@ type uiTest struct {
 	problem string
 }
 
+// answerMsg keeps a command counted until its message was handled.
+type answerMsg struct {
+	id  int
+	msg tea.Msg
+}
+
 type syncMsg struct{ seen chan struct{} }
 
 // watched looks at the root model from outside.
@@ -54,6 +61,10 @@ type watched struct {
 func (w watched) Init() tea.Cmd { return w.u.watch(w.r.Init()) }
 
 func (w watched) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m, ok := msg.(answerMsg); ok {
+		defer w.u.finished(m.id)
+		msg = m.msg
+	}
 	if s, ok := msg.(syncMsg); ok {
 		w.u.look()
 		close(s.seen)
@@ -101,9 +112,19 @@ func (u *uiTest) look() {
 	}
 }
 
+func (u *uiTest) finished(id int) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.running, id)
+}
+
 func (u *uiTest) watch(cmd tea.Cmd) tea.Cmd {
 	if cmd == nil {
 		return nil
+	}
+	name := runtime.FuncForPC(reflect.ValueOf(cmd).Pointer()).Name()
+	if strings.Contains(name, "/cursor.") || strings.Contains(name, ".Tick.") {
+		return cmd
 	}
 	u.mu.Lock()
 	id := u.next
@@ -112,9 +133,6 @@ func (u *uiTest) watch(cmd tea.Cmd) tea.Cmd {
 	u.mu.Unlock()
 	return func() tea.Msg {
 		msg := cmd()
-		u.mu.Lock()
-		delete(u.running, id)
-		u.mu.Unlock()
 		// Batches and sequences are lists of commands.
 		if v := reflect.ValueOf(msg); v.IsValid() && v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
 			for i := range v.Len() {
@@ -122,8 +140,14 @@ func (u *uiTest) watch(cmd tea.Cmd) tea.Cmd {
 					v.Index(i).Set(reflect.ValueOf(u.watch(c)))
 				}
 			}
+			u.finished(id)
+			return msg
 		}
-		return msg
+		if msg == nil || strings.HasSuffix(reflect.TypeOf(msg).PkgPath(), "/bubbletea/v2") {
+			u.finished(id)
+			return msg
+		}
+		return answerMsg{id, msg}
 	}
 }
 
@@ -276,10 +300,15 @@ func (u *uiTest) until(what string, ok func(screen string) bool) *uiTest {
 	}
 }
 
+// holds finds text that may be broken into lines.
+func holds(screen, text string) bool {
+	return strings.Contains(screen, text) || strings.Contains(strings.Join(strings.Fields(screen), " "), text)
+}
+
 func (u *uiTest) wait(texts ...string) *uiTest {
 	u.t.Helper()
 	for _, text := range texts {
-		u.until("never saw "+text, func(s string) bool { return strings.Contains(s, text) })
+		u.until("never saw "+text, func(s string) bool { return holds(s, text) })
 	}
 	return u
 }

@@ -114,7 +114,7 @@ func (t *table) view(width, height int) string {
 			prefix = " " + accent.Render("▸") + " "
 		}
 		if t.checks && r.checked {
-			prefix += green.Render("[x]") + " "
+			prefix += green.Render("[✓]") + " "
 		} else if t.checks {
 			prefix += "[ ] "
 		}
