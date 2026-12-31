@@ -27,6 +27,8 @@ const TestPrefix = "snapback_test_"
 // tableBytes limits the table names of one backup, which every restore has to read.
 const tableBytes = 4 << 20
 
+const testMargin = 256 << 20
+
 var ErrTestSkipped = errors.New("the restore test was skipped")
 
 type TestRequest struct {
@@ -61,7 +63,7 @@ func (e *Engine) RestoreTest(ctx context.Context, r TestRequest) (state.Test, er
 	if errors.Is(err, crypt.ErrWrongKey) && r.Opener != nil {
 		return t, e.safe(err)
 	}
-	return e.finishTest(ctx, c, sec, job, t, err)
+	return e.finishTest(ctx, c, sec, job, t, false, err)
 }
 
 func (e *Engine) testBackup(ctx context.Context, c config.Config, sec config.Secrets, r TestRequest, work string) (string, error) {
@@ -115,7 +117,7 @@ func (e *Engine) testBackup(ctx context.Context, c config.Config, sec config.Sec
 }
 
 // finishTest writes down how a test ended and tells people about it.
-func (e *Engine) finishTest(ctx context.Context, c config.Config, sec config.Secrets, job string, t state.Test, err error) (state.Test, error) {
+func (e *Engine) finishTest(ctx context.Context, c config.Config, sec config.Secrets, job string, t state.Test, fromDumps bool, err error) (state.Test, error) {
 	if ctx.Err() != nil {
 		return t, errors.Join(ctx.Err(), e.safe(err))
 	}
@@ -125,6 +127,9 @@ func (e *Engine) finishTest(ctx context.Context, c config.Config, sec config.Sec
 	err = e.safe(err)
 	t.Finished, t.Result = e.Now(), state.TestGood
 	title, message := "restore test", "backup "+t.ID+" can be restored"
+	if fromDumps {
+		message = "the database dumps of backup " + t.ID + " can be loaded; the stored backup itself was not opened"
+	}
 	switch {
 	case errors.Is(err, ErrTestSkipped):
 		t.Result, t.Error, title, message = state.TestSkipped, err.Error(), "restore test skipped", err.Error()
@@ -135,26 +140,38 @@ func (e *Engine) finishTest(ctx context.Context, c config.Config, sec config.Sec
 		e.step("warning", "could not write down the restore test: "+rerr.Error())
 	}
 	if err != nil || c.Jobs[job].NotifySuccess {
-		ctx, cancel := context.WithTimeout(ctx, cleanupTime)
-		defer cancel()
 		e.notify(ctx, c, sec, job, title, message)
 	}
 	return t, err
 }
 
 func (e *Engine) tryDumps(ctx context.Context, c config.Config, sec config.Secrets, job, work string, dumps []testDump) error {
-	e.dropLeftovers(ctx, c, sec, job, work)
-	var failed []error
+	if err := e.dropLeftovers(ctx, c, sec, job, work); err != nil {
+		return err
+	}
+	var failed, noRoom []error
 	for _, d := range dumps {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := e.tryDump(ctx, c, sec, job, work, d); err != nil {
-			failed = append(failed, fmt.Errorf("%s: %w", runner.Clean(d.meta.Name), err))
+			err = fmt.Errorf("%s: %w", runner.Clean(d.meta.Name), err)
+			if errors.Is(err, ErrNoSpace) {
+				noRoom = append(noRoom, err)
+			} else {
+				failed = append(failed, err)
+			}
 		}
 		_ = os.Remove(d.file)
 	}
-	return errors.Join(failed...)
+	if len(failed) > 0 {
+		// Without the type of the errors about space: a test that found something wrong was not skipped.
+		for _, err := range noRoom {
+			failed = append(failed, errors.New(err.Error()))
+		}
+		return errors.Join(failed...)
+	}
+	return errors.Join(noRoom...)
 }
 
 func (e *Engine) tryDump(ctx context.Context, c config.Config, sec config.Secrets, job, work string, d testDump) error {
@@ -193,6 +210,9 @@ func (e *Engine) tryDump(ctx context.Context, c config.Config, sec config.Secret
 	} else if !ok {
 		return errors.New("its account may not make databases, which a test needs; allow that, or give the job a test server")
 	}
+	if err := e.roomToLoad(ctx, drv, fileSize(d.file)); err != nil {
+		return err
+	}
 	roles, err := drv.MissingRoles(ctx, d.meta)
 	if err != nil {
 		return err
@@ -212,8 +232,8 @@ func (e *Engine) tryDump(ctx context.Context, c config.Config, sec config.Secret
 			return err
 		}
 	}
-	err = tryLoad(ctx, drv, name, d.meta, in)
-	if derr := drv.Drop(context.WithoutCancel(ctx), name); derr != nil {
+	err = e.tryLoad(ctx, drv, name, d.meta, in)
+	if derr := dbdump.DropCopy(context.WithoutCancel(ctx), drv, name); derr != nil {
 		return errors.Join(err, fmt.Errorf("the test database %s could not be removed: %w", name, derr))
 	}
 	if ferr := state.ForgetTestDatabase(e.Paths, made); ferr != nil {
@@ -222,19 +242,31 @@ func (e *Engine) tryDump(ctx context.Context, c config.Config, sec config.Secret
 	return err
 }
 
-func tryLoad(ctx context.Context, drv dbdump.Driver, name string, m archive.DBMeta, in io.Reader) error {
+// roomToLoad keeps a test from filling the disk of the database server. Indexes and logs come on top of the data.
+func (e *Engine) roomToLoad(ctx context.Context, drv dbdump.Driver, size int64) error {
+	need, free := 3*size+testMargin, e.FreeSpace(ctx, drv)
+	if free >= 0 && free < need {
+		return fmt.Errorf("%w on the database server: the restore test needs %s, only %s are free", ErrNoSpace, SizeText(need), SizeText(free))
+	}
+	return nil
+}
+
+func (e *Engine) tryLoad(ctx context.Context, drv dbdump.Driver, name string, m archive.DBMeta, in io.Reader) error {
 	if err := drv.Create(ctx, name, m); err != nil {
 		return err
 	}
 	if err := drv.Load(ctx, name, in); err != nil {
 		return err
 	}
-	if len(m.Tables) == 0 {
+	if m.Type == "sqlite" {
 		return nil
 	}
 	got, err := drv.Tables(ctx, name)
 	if err != nil {
 		return err
+	}
+	if len(m.Tables) == 0 && len(got) > 0 {
+		e.step("warning", "the backup does not name the tables of "+m.Name+", so it is not known whether all of them came back")
 	}
 	lost := slices.DeleteFunc(slices.Clone(m.Tables), func(t string) bool {
 		return slices.ContainsFunc(got, func(g string) bool { return strings.EqualFold(g, t) })
@@ -245,9 +277,12 @@ func tryLoad(ctx context.Context, drv dbdump.Driver, name string, m archive.DBMe
 	return nil
 }
 
-// testConn is the test server of the job, when it is of the right kind, or the server the backup came from.
+// testConn is the test server of the job, when it has one, or the server the backup came from.
 func (e *Engine) testConn(c config.Config, sec config.Secrets, job, source, kind, work string) (string, dbdump.Conn, error) {
-	if s := c.Jobs[job].Test.Server; s != nil && dbdump.Family(s.Type) == dbdump.Family(kind) {
+	if s := c.Jobs[job].Test.Server; s != nil {
+		if dbdump.Family(s.Type) != dbdump.Family(kind) {
+			return "", dbdump.Conn{}, fmt.Errorf("the test server is of type %s and cannot load a %s database", s.Type, kind)
+		}
 		own := *s
 		own.Name = config.TestServer
 		return own.Name, sourceConn(sec, job, own, work), nil
@@ -257,11 +292,12 @@ func (e *Engine) testConn(c config.Config, sec config.Secrets, job, source, kind
 }
 
 // dropLeftovers removes the databases of tests that were killed.
-func (e *Engine) dropLeftovers(ctx context.Context, c config.Config, sec config.Secrets, job, work string) {
+func (e *Engine) dropLeftovers(ctx context.Context, c config.Config, sec config.Secrets, job, work string) error {
 	left, err := state.TestDatabases(e.Paths, job)
 	if err != nil {
 		e.step("warning", err.Error())
 	}
+	var stuck []error
 	for _, d := range left {
 		if !strings.HasPrefix(d.Name, TestPrefix) {
 			continue
@@ -281,16 +317,22 @@ func (e *Engine) dropLeftovers(ctx context.Context, c config.Config, sec config.
 		if err == nil {
 			var drv dbdump.Driver
 			if drv, err = e.OpenDB(conn); err == nil {
-				err = drv.Drop(ctx, d.Name)
+				err = dbdump.DropCopy(ctx, drv, d.Name)
 			}
 		}
 		if err != nil {
-			e.step("warning", fmt.Sprintf("%s, left by an earlier restore test, could not be removed: %v", d.Name, e.safe(err)))
+			err = fmt.Errorf("%s, left by an earlier restore test, could not be removed: %w", d.Name, err)
+			if gone {
+				e.step("warning", e.safe(err).Error())
+			} else {
+				stuck = append(stuck, err)
+			}
 		}
 		if err == nil || gone {
 			_ = state.ForgetTestDatabase(e.Paths, d)
 		}
 	}
+	return errors.Join(stuck...)
 }
 
 func randomText() string {
@@ -317,6 +359,9 @@ func (e *Engine) testDue(j config.Job, job string) bool {
 	now := e.Now()
 	tests, _ := state.Tests(e.Paths)
 	last := tests[job].Started
+	if last.IsZero() {
+		last = j.Since
+	}
 	return last.IsZero() || !plan.Next(last.In(now.Location())).After(now)
 }
 
@@ -340,7 +385,7 @@ func (b *backupRun) roomToKeep(ctx context.Context, c config.Config, job string,
 	}
 	err := needSpace(b.work, need, "the backup with its restore test")
 	if err != nil {
-		_, _ = b.finishTest(ctx, c, b.sec, job, state.Test{Started: b.Now()}, err)
+		_, _ = b.finishTest(ctx, c, b.sec, job, state.Test{Started: b.Now()}, true, err)
 	}
 	return err == nil
 }

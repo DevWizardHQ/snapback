@@ -140,3 +140,15 @@ func TestSilentMailServerIsLeft(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestDeadChannelDoesNotHoldUpTheOthers(t *testing.T) {
+	m := testkit.NewMail(t, false, func(m *testkit.Mail) { m.Silent = true })
+	hook := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer hook.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err := notify.Send(ctx, []config.Channel{{Name: "mail", Type: "email", Host: "127.0.0.1", Port: m.Port, Security: "none", From: "a@example.com", To: []string{"b@example.com"}}, {Name: "hook", Type: "webhook"}}, map[string]string{"hook": hook.URL}, event)
+	if err == nil || strings.Contains(err.Error(), "hook") {
+		t.Errorf("got %v", err)
+	}
+}

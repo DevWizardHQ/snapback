@@ -86,35 +86,30 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 	recordErr := state.Record(e.Paths, run)
 	warnings := around.after(ctx, run.Result, run.ID)
 
-	// A cancelled run must still tell people that it failed.
-	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
-	defer cancel()
 	if len(failed) > 0 {
-		e.notify(after, c, sec, job, "copy failed", CopyFailures(failed))
+		e.notify(ctx, c, sec, job, "copy failed", CopyFailures(failed))
 	}
 	switch {
 	case errors.Is(err, ErrCopy):
 	case err != nil:
-		e.notify(after, c, sec, job, run.Result, run.Error)
+		e.notify(ctx, c, sec, job, run.Result, run.Error)
 	case j.NotifySuccess:
-		e.notify(after, c, sec, job, run.Result, fmt.Sprintf("backup %s, %s", m.ID, SizeText(m.Size)))
+		e.notify(ctx, c, sec, job, run.Result, fmt.Sprintf("backup %s, %s", m.ID, SizeText(m.Size)))
 	}
 	if len(warnings) > 0 {
-		e.notify(after, c, sec, job, "warning", strings.Join(warnings, "; "))
+		e.notify(ctx, c, sec, job, "warning", strings.Join(warnings, "; "))
 	}
 	if recordErr != nil {
-		e.notify(after, c, sec, job, "warning", "could not write the history: "+recordErr.Error())
+		e.notify(ctx, c, sec, job, "warning", "could not write the history: "+recordErr.Error())
 	}
 	if (err == nil || errors.Is(err, ErrCopy)) && m.Result == manifest.Complete {
 		if warning := e.pruneAfter(ctx, c, sec, job, failed); warning != "" {
-			after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
-			defer cancel()
-			e.notify(after, c, sec, job, "warning", warning)
+			e.notify(ctx, c, sec, job, "warning", warning)
 		}
 	}
 	if len(held.dumps) > 0 && ctx.Err() == nil {
 		t := state.Test{ID: m.ID, Started: e.Now()}
-		if _, terr := e.finishTest(ctx, c, sec, job, t, e.tryDumps(ctx, c, sec, job, held.work, held.dumps)); terr != nil {
+		if _, terr := e.finishTest(ctx, c, sec, job, t, true, e.tryDumps(ctx, c, sec, job, held.work, held.dumps)); terr != nil {
 			e.step("warning", "the backup is good, but its restore test failed: "+terr.Error())
 		}
 	}
@@ -151,6 +146,9 @@ func failures(list []manifest.Failure) string {
 }
 
 func (e *Engine) notify(ctx context.Context, c config.Config, sec config.Secrets, job, result, message string) {
+	// Each message has its own time, so that a dead channel cannot use up the time of the next message.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
+	defer cancel()
 	err := notify.Send(ctx, c.Notify, sec.Webhooks, notify.Event{
 		Server: c.Server.Name, Job: job, Result: result, Message: e.Redactor.String(message), Time: e.Now()})
 	if err != nil {

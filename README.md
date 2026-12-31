@@ -320,12 +320,13 @@ sudo snapback restore-test shop    # or try it now
 ```
 
 It takes the newest complete backup, opens it, loads each database under a name of its own that starts with
-`snapback_test_`, looks whether every table is there, and removes it again. Your own databases are not touched. Files are
+`snapback_test_`, looks whether every table is there, and removes it again. Your own databases are not changed. Files are
 read to the end. A SQLite file and a Redis snapshot are checked without a server. The scheduled events of MySQL are left
 out, so that none of them runs twice. When something is wrong you get a message, and the first screen and
-`snapback doctor` show it. When there is not enough disk space, the test is skipped, and you are told that too.
+`snapback doctor` show it. The test is skipped, and you are told, when there is not enough disk space for Snapback's own files, or where
+a database server on the same machine or in a container keeps its data. The space of a server elsewhere cannot be seen.
 
-A test takes about as much time and space as a restore, so choose a quiet hour. The database account needs the right to
+A test takes about as much time and space as a restore, so choose a quiet hour: other backups on this server wait until it is done. MySQL also writes the loaded data to its binary log, when that is on. The database account needs the right to
 make databases. To keep the work away from your own server, give the job another one:
 
 ```bash
@@ -333,7 +334,7 @@ sudo snapback job edit shop --test-type mysql --test-host test.internal --test-u
 ```
 
 This server cannot open the backups of a job with a **key pair**. Its databases are therefore tried from the same dumps
-right after a backup, with the first backup that follows the time you chose. To test the stored backup itself, use
+right after a backup, with the first backup that follows the time you chose. The backup still ends with exit code 0 when only that test fails, and you get a message. To test the stored backup itself, use
 `snapback restore-test shop --key-file FILE` where you have the key.
 
 ### Commands around a backup
@@ -352,7 +353,7 @@ sudo snapback job edit shop --run-after-success "curl -fsS https://monitor.examp
 | `--run-after-failure` | after a failed or partial one | you get a message |
 | `--run-always` | last, whatever happened before | you get a message |
 
-They run as the user of Snapback, which is root with `sudo`, and may take 10 minutes each (`--run-minutes`). They know
+They run as the user of Snapback, which is root with `sudo`, and may take 10 minutes each (`--run-minutes`). Stopping a backup does not stop the commands after it, because they may start your programs again. They know
 `SNAPBACK_JOB`, `SNAPBACK_SERVER`, `SNAPBACK_RESULT` and `SNAPBACK_ID`. What they print goes to `snapback logs`. An empty
 text removes a command. Do not write passwords in them, because `config show` prints them, and do not start Snapback from
 them. `config import` shows the commands of a file and asks before it takes them.

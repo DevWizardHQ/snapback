@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -32,12 +33,16 @@ type Event struct {
 }
 
 func Send(ctx context.Context, channels []config.Channel, urls map[string]string, e Event) error {
-	var errs []error
-	for _, c := range channels {
-		if err := send(ctx, c, urls[c.Name], e); err != nil {
-			errs = append(errs, fmt.Errorf("notification %s: %w", c.Name, err))
-		}
+	errs := make([]error, len(channels))
+	var all sync.WaitGroup
+	for i, c := range channels {
+		all.Go(func() {
+			if err := send(ctx, c, urls[c.Name], e); err != nil {
+				errs[i] = fmt.Errorf("notification %s: %w", c.Name, err)
+			}
+		})
 	}
+	all.Wait()
 	return errors.Join(errs...)
 }
 

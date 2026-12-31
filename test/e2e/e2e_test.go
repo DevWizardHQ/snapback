@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -319,6 +320,10 @@ func TestFullCycle(t *testing.T) {
 				} else {
 					private, public := keyPair(t)
 					m.addJob(s, db, files, "--public-key", public, "--test-schedule", "0 0 * * *")
+					settings := filepath.Join(m.home, ".snapback", "config.toml")
+					b, err := os.ReadFile(settings)
+					must(t, err)
+					must(t, os.WriteFile(settings, regexp.MustCompile(`since = \S+`).ReplaceAll(b, []byte("since = 2020-01-01T00:00:00Z")), 0o600))
 					unlock = []string{"--key-file", m.secret(private)}
 				}
 				m.ok("test")

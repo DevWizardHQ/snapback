@@ -4,6 +4,7 @@ package config
 import (
 	"cmp"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -32,6 +33,13 @@ type Destination struct {
 	Remote   string `toml:"remote,omitempty"`
 	Bucket   string `toml:"bucket"`
 	Path     string `toml:"path,omitempty"`
+}
+
+// place is what makes two destinations the same storage.
+func (d Destination) place() string {
+	host := strings.ToLower(strings.TrimRight(d.Endpoint, "/"))
+	host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
+	return strings.Join([]string{d.Type, host, d.Remote, path.Join(d.Bucket, d.Path)}, "\n")
 }
 
 type Source struct {
@@ -130,11 +138,18 @@ func (j Job) WithRules(destination string, r Retention) Job {
 	return j.tidy()
 }
 
-// WithDestinations replaces the destinations; the first one is the main one.
+// WithDestinations replaces the destinations; the first one is the main one. Each one keeps its rules.
 func (j Job) WithDestinations(names []string) Job {
-	j.Destinations = names
-	j.CopyRetention = maps.Clone(j.CopyRetention)
-	maps.DeleteFunc(j.CopyRetention, func(name string, _ Retention) bool { return !slices.Contains(names[1:], name) })
+	old := j
+	if slices.Contains(old.Destinations, names[0]) {
+		j.Retention = old.Rules(names[0])
+	}
+	j.Destinations, j.CopyRetention = names, map[string]Retention{}
+	for _, name := range names[1:] {
+		if r := old.Rules(name); slices.Contains(old.Destinations, name) && r != j.Retention {
+			j.CopyRetention[name] = r
+		}
+	}
 	return j.tidy()
 }
 

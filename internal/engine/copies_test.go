@@ -206,3 +206,19 @@ func TestErrorNamesTheOtherDestinations(t *testing.T) {
 		t.Error("the copy was not restored")
 	}
 }
+
+func TestCopyInTheSamePlaceDeletesNothing(t *testing.T) {
+	x, _ := twoPlaces(t, func(c *config.Config, _ *config.Secrets) {
+		jobOf(c, func(j *config.Job) { j.CopyRetention = map[string]config.Retention{"offsite": {Last: 1}} })
+	})
+	x.OpenStorage = func(config.Destination, config.S3Keys) (storage.Store, error) { return x.store, nil }
+	for d := 1; d <= 3; d++ {
+		x.now = day(d)
+		if _, err := x.Backup(ctx, "shop", BackupOptions{}); !errors.Is(err, ErrCopy) || !strings.Contains(err.Error(), "same place") {
+			t.Fatalf("got %v", err)
+		}
+	}
+	if len(x.store.objects) != 6 {
+		t.Errorf("main has %v", x.store.names())
+	}
+}

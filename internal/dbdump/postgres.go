@@ -313,6 +313,24 @@ func (p *postgres) Drop(ctx context.Context, db string) error {
 	return err
 }
 
+// dropSubscriptions lets a copy of a replicating database be dropped. The slot belongs to the original, so it stays.
+func (p *postgres) dropSubscriptions(ctx context.Context, db string) error {
+	version, err := p.version(ctx)
+	if err != nil || version < 10 {
+		return err
+	}
+	if ok, err := p.Exists(ctx, db); err != nil || !ok {
+		return err
+	}
+	names, err := p.query(ctx, db, "SELECT s.subname FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid WHERE d.datname = current_database();")
+	for _, n := range names {
+		sub := "SUBSCRIPTION " + pgIdent(n)
+		_, derr := p.query(ctx, db, "ALTER "+sub+" DISABLE;\nALTER "+sub+" SET (slot_name = NONE);\nDROP "+sub+";")
+		err = errors.Join(err, derr)
+	}
+	return err
+}
+
 func (p *postgres) Load(ctx context.Context, db string, r io.Reader) error {
 	return p.psql(ctx, db, r, io.Discard)
 }

@@ -642,8 +642,9 @@ func (f *jobForm) notify(skip func() bool) []page {
 
 // apply writes everything but the sources and the encryption into the job.
 func (f *jobForm) apply() config.Job {
-	j := f.v.Job.WithDestinations(f.destinations())
+	j := f.v.Job
 	j.Schedule, j.Retention = f.cron(), f.keep()
+	j = j.WithDestinations(f.destinations())
 	if j.Commands.Minutes = toInt(f.v.Minutes); j.Commands.Minutes == config.DefaultMinutes {
 		j.Commands.Minutes = 0
 	}

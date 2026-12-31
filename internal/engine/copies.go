@@ -88,7 +88,13 @@ func (b *backupRun) copyTo(ctx context.Context, c config.Config, job, destinatio
 	if err := withTime(ctx, store.Check); err != nil {
 		return err
 	}
-	return b.upload(ctx, store, storage.Dir(c.Server, job)+"/")
+	dir := storage.Dir(c.Server, job) + "/"
+	if _, err := store.Stat(ctx, dir+b.m.ID+manifest.Ext); err == nil {
+		return errors.New("this is the same place as another destination of the job, so it holds no second copy; remove it from the job")
+	} else if !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	return b.upload(ctx, store, dir)
 }
 
 // makeUp copies earlier backups from the main destination, and returns the ones that are still missing.
@@ -127,16 +133,18 @@ func (b *backupRun) makeUp(ctx context.Context, c config.Config, job, destinatio
 	wanted = slices.DeleteFunc(wanted, func(e Entry) bool {
 		return slices.ContainsFunc(plan.Decisions, func(d retention.Decision) bool { return d.Backup.ID == e.ID && !d.Keep })
 	})
-	for i, e := range wanted {
-		if err := b.bring(ctx, from, to, e); err != nil {
-			var left []string
-			for _, w := range wanted[i:] {
-				left = append(left, w.ID)
-			}
-			return left, err
+	var left []string
+	var failed []error
+	for _, e := range wanted {
+		err := ctx.Err()
+		if err == nil {
+			err = b.bring(ctx, from, to, e)
+		}
+		if err != nil {
+			left, failed = append(left, e.ID), append(failed, err)
 		}
 	}
-	return nil, nil
+	return left, errors.Join(failed...)
 }
 
 func (b *backupRun) bring(ctx context.Context, from, to place, e Entry) error {

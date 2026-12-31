@@ -195,6 +195,11 @@ func (c Config) validateJob(j Job) error {
 		if slices.Contains(j.Destinations[:i], name) {
 			return fmt.Errorf("destination %s is listed twice", name)
 		}
+		for _, other := range j.Destinations[:i] {
+			if c.Destinations[other].place() == c.Destinations[name].place() {
+				return fmt.Errorf("destinations %s and %s are the same place", other, name)
+			}
+		}
 	}
 	for _, name := range sortedKeys(j.CopyRetention) {
 		if !slices.Contains(j.Destinations[1:], name) {
@@ -248,6 +253,12 @@ func (j Job) validateTest() error {
 	}
 	if s.Container != "" && !containerRule.MatchString(s.Container) {
 		return fmt.Errorf("container %q is not a valid name", s.Container)
+	}
+	family := func(kind string) string { return strings.Replace(kind, "mariadb", "mysql", 1) }
+	for _, o := range j.Sources {
+		if !o.IsFiles() && o.Type != "redis" && o.Type != "sqlite" && family(o.Type) != family(s.Type) {
+			return fmt.Errorf("the test server is of type %s, and source %s of type %s; put it in a job of its own", s.Type, o.Name, o.Type)
+		}
 	}
 	return nil
 }

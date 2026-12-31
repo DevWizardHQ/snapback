@@ -170,7 +170,40 @@ INSERT INTO item (name) VALUES ('after trigger');
 			if err := d.Load(ctx, dstDB, strings.NewReader("SELECT 1;\nBROKEN SQL;\n")); err == nil {
 				t.Error("broken SQL gave no error")
 			}
+			if n := FreeSpace(ctx, d); n == 0 {
+				t.Error("no space where the data is")
+			}
+
+			_, err = m.query(ctx, "ALTER DATABASE "+m.ident(srcDB)+" CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
+			noErr(t, err)
+			dump.Reset()
+			noErr(t, d.Dump(ctx, srcDB, &dump))
+			if !strings.Contains(dump.String(), "\nALTER DATABASE "+m.ident(srcDB)) {
+				t.Error("the dump does not change its database, so this proves nothing")
+			}
+			noErr(t, d.Drop(ctx, srcDB))
+			noErr(t, d.Drop(ctx, dstDB))
+			noErr(t, d.Create(ctx, dstDB, meta))
+			noErr(t, d.Load(ctx, dstDB, &dump))
 		})
+	}
+}
+
+// The publisher does not exist: like pg_dump, the subscription is made without a connection.
+func TestPostgresCopyWithSubscription(t *testing.T) {
+	d := open(t, server(t, "SNAPBACK_TEST_POSTGRES"))
+	name := "snapback_test_sub'\"x"
+	drop := func() { noErr(t, DropCopy(ctx, d, name)) }
+	drop()
+	t.Cleanup(drop)
+	noErr(t, d.Create(ctx, name, archive.DBMeta{}))
+	noErr(t, d.Load(ctx, name, strings.NewReader(`CREATE SUBSCRIPTION "my sub" CONNECTION 'host=127.0.0.1 port=1 dbname=x' PUBLICATION p WITH (connect = false, slot_name = 'live');`)))
+	if d.Drop(ctx, name) == nil {
+		t.Error("a plain drop works, so this proves nothing")
+	}
+	drop()
+	if ok, err := d.Exists(ctx, name); err != nil || ok {
+		t.Errorf("there %v, %v", ok, err)
 	}
 }
 
@@ -210,6 +243,9 @@ GRANT SELECT ON item TO snapback_test_reader;
 	exec1(pgMaintenance, "ALTER DATABASE "+pgIdent(srcDB)+` SET default_transaction_read_only = on;`)
 	exec1(pgMaintenance, "ALTER DATABASE "+pgIdent(srcDB)+` SET app.motto = E'it''s\ttwo\nlines';`)
 	exec1(pgMaintenance, "ALTER ROLE snapback_test_reader IN DATABASE "+pgIdent(srcDB)+` SET work_mem = '8MB';`)
+	if n := FreeSpace(ctx, d); n == 0 {
+		t.Error("no space where the data is")
+	}
 	fingerprint := func(db string) string {
 		var out []string
 		for _, q := range []string{

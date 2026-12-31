@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/crypt"
+	"github.com/DevWizardHQ/snapback/internal/dbdump"
 	"github.com/DevWizardHQ/snapback/internal/state"
 )
 
@@ -274,4 +276,40 @@ func TestRestoreTestChecksRedisWithoutAServer(t *testing.T) {
 		t.Errorf("got %v, connected to %v", err, x.db.conns)
 	}
 	x.onlyOwnData()
+}
+
+func TestRestoreTestDoesNotFillTheServer(t *testing.T) {
+	x := newEnv(t)
+	x.backedUp()
+	x.FreeSpace = func(context.Context, dbdump.Driver) int64 { return 1000 }
+	if got, err := x.test(); !errors.Is(err, ErrTestSkipped) || got.Result != state.TestSkipped || x.log.has("create "+TestPrefix) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	x.onlyOwnData()
+}
+
+func TestRestoreTestStopsWhenAnOldCopyStays(t *testing.T) {
+	x := newEnv(t)
+	x.backedUp()
+	must(t, state.AddTestDatabase(x.Paths, state.TestDatabase{Job: "shop", Source: "db", Name: TestPrefix + "old"}))
+	x.db.fail["drop "+TestPrefix+"old"] = errors.New("in use")
+	if got, err := x.test(); err == nil || got.Result != state.TestFailed || !strings.Contains(err.Error(), "left by an earlier") || x.log.has("create") {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+func TestFirstKeyTestWaitsForItsTime(t *testing.T) {
+	x := newEnv(t, func(c *config.Config, _ *config.Secrets) {
+		jobOf(c, func(j *config.Job) { j.Test.Schedule = "0 0 * * 0" })
+	})
+	x.change(func(c *config.Config, _ *config.Secrets) { jobOf(c, func(j *config.Job) { j.Since = x.now }) })
+	x.backedUp()
+	if x.lastTest().ID != "" {
+		t.Error("tested before the time that was chosen")
+	}
+	x.now = x.now.Add(7 * 24 * time.Hour)
+	x.backedUp()
+	if x.lastTest().Result != state.TestGood {
+		t.Errorf("got %+v", x.lastTest())
+	}
 }

@@ -27,3 +27,11 @@ func TestEventsAreLeftOutOfATest(t *testing.T) {
 		t.Error("events without an end were accepted")
 	}
 }
+
+func TestDumpChangesOnlyTheDatabaseItIsLoadedInto(t *testing.T) {
+	in := "ALTER DATABASE `sh``op` CHARACTER SET latin1 COLLATE latin1_swedish_ci ;\nINSERT INTO `t` VALUES ('ALTER DATABASE `x` CHARACTER SET a COLLATE b ;');\nALTER DATABASE is text\n" + strings.Repeat("x", 100000) + "\n"
+	got, err := io.ReadAll(intoDatabase(strings.NewReader(in), "`copy`"))
+	if want := strings.Replace(in, "`sh``op`", "`copy`", 1); err != nil || string(got) != want {
+		t.Errorf("got %.200q, %v", got, err)
+	}
+}
