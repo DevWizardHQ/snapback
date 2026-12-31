@@ -434,7 +434,7 @@ func TestV1Upgrade(t *testing.T) {
 				t.Fatalf("v1 %v: %v\n%s", args, err, out)
 			}
 		}
-		installer, err := filepath.Abs("../../install.sh")
+		installer, err := filepath.Abs("../install/testdata/v1-install.sh")
 		must(t, err)
 		v1("bash", installer)
 		must(t, os.MkdirAll(filepath.Join(m.storage, m.bucket, "old"), 0o755))
