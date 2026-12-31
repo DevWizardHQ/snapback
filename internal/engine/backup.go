@@ -1,0 +1,521 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/DevWizardHQ/snapback/internal/archive"
+	"github.com/DevWizardHQ/snapback/internal/config"
+	"github.com/DevWizardHQ/snapback/internal/crypt"
+	"github.com/DevWizardHQ/snapback/internal/dbdump"
+	"github.com/DevWizardHQ/snapback/internal/manifest"
+	"github.com/DevWizardHQ/snapback/internal/notify"
+	"github.com/DevWizardHQ/snapback/internal/state"
+	"github.com/DevWizardHQ/snapback/internal/storage"
+)
+
+const cleanupTime = 30 * time.Second
+
+var ErrPartial = errors.New("the backup is partial")
+
+type BackupOptions struct {
+	Scheduled bool
+	Only      string
+}
+
+type Check struct {
+	Name string
+	Err  error
+}
+
+func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manifest.Manifest, error) {
+	if err := e.runnable(job, o); err != nil {
+		return manifest.Manifest{}, err
+	}
+	unlock, err := state.Lock(ctx, e.Paths, func() { e.step("check", "waiting for another run to finish") })
+	if err != nil {
+		return manifest.Manifest{}, err
+	}
+	defer unlock()
+	c, sec, j, err := e.loadJob(job)
+	if err != nil {
+		return manifest.Manifest{}, err
+	}
+
+	run := state.Run{Job: job, Started: e.Now()}
+	m, skipped, err := e.backup(ctx, c, sec, job, o)
+	err = e.safe(err)
+	if err == nil && len(m.Missing) > skipped {
+		err = &safeError{text: "the backup is partial; missing: " + failures(m.Missing), err: ErrPartial}
+	}
+	run.Finished, run.ID, run.Size, run.Missing, run.Result = e.Now(), m.ID, m.Size, m.Missing, m.Result
+	if err != nil {
+		run.Error = err.Error()
+		if !errors.Is(err, ErrPartial) {
+			run.Result = "failed"
+		}
+	}
+	recordErr := state.Record(e.Paths, run)
+
+	// A cancelled run must still tell people that it failed.
+	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
+	defer cancel()
+	switch {
+	case err != nil:
+		e.notify(after, c, sec, job, run.Result, run.Error)
+	case j.NotifySuccess:
+		e.notify(after, c, sec, job, run.Result, fmt.Sprintf("backup %s, %s", m.ID, bytesText(m.Size)))
+	}
+	if recordErr != nil {
+		e.notify(after, c, sec, job, "warning", "could not write the history: "+recordErr.Error())
+	}
+	if err == nil && m.Result == manifest.Complete {
+		if warning := e.pruneAfter(ctx, c, sec, job); warning != "" {
+			e.notify(after, c, sec, job, "warning", warning)
+		}
+	}
+	return m, err
+}
+
+func (e *Engine) runnable(job string, o BackupOptions) error {
+	_, _, j, err := e.loadJob(job)
+	if err != nil {
+		return err
+	}
+	if !j.Enabled {
+		return fmt.Errorf("job %s is disabled; enable it with: snapback job enable %s", job, job)
+	}
+	if !slices.Contains([]string{"", "db", "files"}, o.Only) {
+		return fmt.Errorf("only %q: use \"db\" or \"files\"", o.Only)
+	}
+	if !slices.ContainsFunc(j.Sources, func(s config.Source) bool { return wanted(s, o.Only) }) {
+		return fmt.Errorf("job %s has no source of type %q", job, o.Only)
+	}
+	return nil
+}
+
+func wanted(s config.Source, only string) bool {
+	return only == "" || s.IsFiles() == (only == "files")
+}
+
+func failures(list []manifest.Failure) string {
+	var out []string
+	for _, f := range list {
+		out = append(out, fmt.Sprintf("%s/%s (%s)", f.Source, f.Name, f.Reason))
+	}
+	return strings.Join(out, "; ")
+}
+
+func (e *Engine) notify(ctx context.Context, c config.Config, sec config.Secrets, job, result, message string) {
+	err := notify.Send(ctx, c.Notify, sec.Webhooks, notify.Event{
+		Server: c.Server.Name, Job: job, Result: result, Message: e.Redactor.String(message), Time: e.Now()})
+	if err != nil {
+		e.step("warning", e.Redactor.String(err.Error()))
+	}
+	if result == "warning" {
+		e.step("warning", e.Redactor.String(message))
+	}
+}
+
+func (e *Engine) pruneAfter(ctx context.Context, c config.Config, sec config.Secrets, job string) string {
+	if e.IdentityChanged(c) {
+		return "this machine is not the one Snapback was set up on, so nothing was pruned; see: snapback server"
+	}
+	if e.prune == nil {
+		return ""
+	}
+	e.step("prune", "")
+	warning, err := e.prune(ctx, c, sec, job)
+	if err != nil {
+		return "the backup is good, but old backups were not pruned: " + err.Error()
+	}
+	return warning
+}
+
+type dump struct {
+	source config.Source
+	driver dbdump.Driver
+	name   string
+	file   string
+}
+
+type backupRun struct {
+	*Engine
+	work    string
+	sec     config.Secrets
+	m       manifest.Manifest
+	md5     string
+	exclude []string
+}
+
+func (b *backupRun) miss(source, name string, err error) {
+	b.m.Missing = append(b.m.Missing, manifest.Failure{Source: source, Name: name, Reason: b.Redactor.String(err.Error())})
+}
+
+func (e *Engine) backup(ctx context.Context, c config.Config, sec config.Secrets, job string, o BackupOptions) (_ manifest.Manifest, skipped int, _ error) {
+	j := c.Jobs[job]
+	started := e.Now()
+	b := &backupRun{Engine: e, sec: sec, m: manifest.Manifest{
+		Format: manifest.Format, Snapback: Version, ID: manifest.NewID(job, started), Job: job, Started: started.UTC(),
+		ServerName: c.Server.Name, ServerID: c.Server.ID, Encryption: j.Encryption.Mode,
+	}}
+	b.m.Archive = b.m.ID + manifest.ArchiveExt
+	fail := func(err error) (manifest.Manifest, int, error) {
+		return manifest.Manifest{ID: b.m.ID, Missing: b.m.Missing}, 0, err
+	}
+
+	dir, err := filepath.Abs(e.workDir(c))
+	if err != nil {
+		return fail(err)
+	}
+	b.exclude = []string{dir}
+	work, cleanup, err := state.NewWork(dir)
+	if err != nil {
+		return fail(fmt.Errorf("work folder: %w", err))
+	}
+	defer cleanup()
+	b.work = work
+
+	lock, err := locker(j, sec, job)
+	if err != nil {
+		return fail(err)
+	}
+	e.step("check", "storage")
+	store, err := e.openDestination(c, sec, j.Destinations[0])
+	if err != nil {
+		return fail(err)
+	}
+	if err := store.Check(ctx); err != nil {
+		return fail(fmt.Errorf("storage: %w", err))
+	}
+
+	var dumps []dump
+	var files []config.Source
+	for _, s := range j.Sources {
+		switch {
+		case !wanted(s, o.Only):
+			b.miss(s.Name, "all", errors.New("not selected for this run"))
+			skipped++
+		case s.IsFiles():
+			files = append(files, s)
+		default:
+			dumps = append(dumps, b.databases(ctx, job, s)...)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	if err := b.disk(ctx, dumps, files); err != nil {
+		return fail(err)
+	}
+	dumps, meta, err := b.dump(ctx, dumps)
+	if err != nil {
+		return fail(err)
+	}
+	if err := b.archive(ctx, lock, dumps, meta, files); err != nil {
+		return fail(err)
+	}
+	if len(b.m.Databases)+len(b.m.Files) == 0 {
+		return fail(errors.New("nothing could be backed up: " + failures(b.m.Missing)))
+	}
+	b.m.Result = manifest.Complete
+	if len(b.m.Missing) > 0 {
+		b.m.Result = manifest.Partial
+	}
+	if err := b.upload(ctx, store, storage.Dir(c.Server, job)+"/"); err != nil {
+		return fail(err)
+	}
+	return b.m, skipped, nil
+}
+
+func (b *backupRun) databases(ctx context.Context, job string, s config.Source) []dump {
+	b.step("check", s.Name)
+	names := s.Databases
+	drv, err := b.OpenDB(sourceConn(b.sec, job, s, b.work))
+	if err == nil {
+		err = drv.Tools()
+	}
+	if err == nil {
+		err = drv.Ping(ctx)
+	}
+	if err == nil && s.All {
+		names, err = drv.List(ctx)
+		if err == nil && len(names) == 0 {
+			err = errors.New("no databases found")
+		}
+	}
+	if err != nil {
+		if s.All {
+			names = []string{"all databases"}
+		}
+		for _, n := range names {
+			b.miss(s.Name, n, err)
+		}
+		return nil
+	}
+	var out []dump
+	for _, n := range names {
+		out = append(out, dump{source: s, driver: drv, name: n})
+	}
+	return out
+}
+
+func (b *backupRun) disk(ctx context.Context, dumps []dump, files []config.Source) error {
+	var need int64
+	for _, d := range dumps {
+		// Without a size the dump itself still reports what is wrong.
+		n, _ := d.driver.Size(ctx, d.name)
+		need += n
+	}
+	for _, s := range files {
+		ex, err := archive.NewExcluder(append(slices.Clone(s.Exclude), b.exclude...))
+		if err != nil {
+			return fmt.Errorf("source %s: %w", s.Name, err)
+		}
+		for _, p := range s.Paths {
+			need += treeSize(ctx, p, ex)
+		}
+	}
+	free, err := state.FreeBytes(b.work)
+	if err != nil {
+		return err
+	}
+	if need > free {
+		return fmt.Errorf("not enough disk space in %s: the backup needs %s, only %s are free",
+			filepath.Dir(b.work), bytesText(need), bytesText(free))
+	}
+	return ctx.Err()
+}
+
+func treeSize(ctx context.Context, path string, ex archive.Excluder) (total int64) {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return 0
+	}
+	_ = filepath.WalkDir(real, func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return nil
+		}
+		if ex.Match(path + strings.TrimPrefix(p, real)) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total
+}
+
+func (b *backupRun) dump(ctx context.Context, all []dump) ([]dump, archive.Meta, error) {
+	var good []dump
+	var meta archive.Meta
+	for i, d := range all {
+		b.progress("dump", d.name)(int64(i), int64(len(all)))
+		d.file = filepath.Join(b.work, strconv.Itoa(i)+".sql")
+		m, err := d.driver.Inspect(ctx, d.name)
+		if err == nil {
+			err = dumpFile(ctx, d)
+		}
+		if ctx.Err() != nil {
+			return nil, meta, ctx.Err()
+		}
+		if err != nil {
+			_ = os.Remove(d.file)
+			b.miss(d.source.Name, d.name, err)
+			continue
+		}
+		m.Source, m.Name = d.source.Name, d.name
+		meta.Databases = append(meta.Databases, m)
+		good = append(good, d)
+	}
+	return good, meta, nil
+}
+
+func dumpFile(ctx context.Context, d dump) error {
+	f, err := os.OpenFile(d.file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	err = d.driver.Dump(ctx, d.name, f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && fileSize(d.file) == 0 {
+		err = errors.New("the dump is empty")
+	}
+	return err
+}
+
+func (b *backupRun) archive(ctx context.Context, lock crypt.Locker, dumps []dump, meta archive.Meta, files []config.Source) error {
+	w, err := archive.Create(filepath.Join(b.work, b.m.Archive), lock, meta)
+	if err != nil {
+		return err
+	}
+	add := func() error {
+		for _, d := range dumps {
+			b.step("archive", d.name)
+			size := fileSize(d.file)
+			if err := w.AddDump(d.source.Name, d.name, d.file); err != nil {
+				return err
+			}
+			if err := os.Remove(d.file); err != nil {
+				return err
+			}
+			b.m.Databases = append(b.m.Databases, manifest.Item{Source: d.source.Name, Name: d.name, Size: size})
+		}
+		for _, s := range files {
+			ex, err := archive.NewExcluder(append(slices.Clone(s.Exclude), b.exclude...))
+			if err != nil {
+				return err
+			}
+			for _, p := range s.Paths {
+				b.step("archive", p)
+				r := w.AddPath(ctx, p, ex, s.FollowSymlinks)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				b.m.Warnings = append(b.m.Warnings, r.Warnings...)
+				if r.Err != nil {
+					b.miss(s.Name, p, r.Err)
+				}
+				if r.Err == nil || r.Files > 0 {
+					b.m.Files = append(b.m.Files, manifest.Item{Source: s.Name, Name: r.Path, Size: r.Bytes})
+				}
+			}
+		}
+		return nil
+	}
+	err = add()
+	sum, closeErr := w.Close()
+	b.m.Size, b.m.SHA256, b.md5 = sum.Size, sum.SHA256, sum.MD5
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil && ctx.Err() == nil {
+		err = fmt.Errorf("write the archive: %w", err)
+	}
+	return err
+}
+
+func (b *backupRun) upload(ctx context.Context, store storage.Store, dir string) error {
+	name := dir + b.m.Archive
+	b.step("upload", b.m.Archive)
+	err := store.Upload(ctx, filepath.Join(b.work, b.m.Archive), name, b.progress("upload", b.m.Archive))
+	if err == nil {
+		b.step("verify", b.m.Archive)
+		err = b.verify(ctx, store, name)
+	}
+	if err != nil {
+		after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
+		defer cancel()
+		if derr := store.Delete(after, name); derr != nil && !errors.Is(derr, storage.ErrNotFound) {
+			err = fmt.Errorf("%w; the incomplete upload %s could not be removed: %v", err, name, derr)
+		}
+		return fmt.Errorf("upload: %w", err)
+	}
+	b.m.Finished = b.Now().UTC()
+	text, err := json.MarshalIndent(b.m, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := store.Put(ctx, dir+b.m.ID+manifest.Ext, text); err != nil {
+		return fmt.Errorf("upload the manifest: %w", err)
+	}
+	return nil
+}
+
+func (b *backupRun) verify(ctx context.Context, store storage.Store, name string) error {
+	o, err := store.Stat(ctx, name)
+	if err != nil {
+		return err
+	}
+	if o.Size != b.m.Size {
+		return fmt.Errorf("storage has %d bytes instead of %d", o.Size, b.m.Size)
+	}
+	if o.MD5 != "" && o.MD5 != b.md5 {
+		return errors.New("the uploaded file differs from the local one")
+	}
+	return nil
+}
+
+func (e *Engine) TestJob(ctx context.Context, job string) []Check {
+	c, sec, j, err := e.loadJob(job)
+	if err != nil {
+		return []Check{{Name: "settings", Err: e.safe(err)}}
+	}
+	var out []Check
+	add := func(name string, err error) { out = append(out, Check{Name: name, Err: e.safe(err)}) }
+	_, err = locker(j, sec, job)
+	add("encryption", err)
+	store, err := e.openDestination(c, sec, j.Destinations[0])
+	if err == nil {
+		err = store.Check(ctx)
+	}
+	add("destination "+j.Destinations[0], err)
+	temp, err := os.MkdirTemp("", "snapback-test-")
+	if err != nil {
+		add("temporary folder", err)
+		return out
+	}
+	defer os.RemoveAll(temp)
+	for _, s := range j.Sources {
+		if s.IsFiles() {
+			for _, p := range s.Paths {
+				f, err := os.Open(p)
+				if err == nil {
+					_ = f.Close()
+				}
+				add("files "+p, err)
+			}
+			continue
+		}
+		add("database server "+s.Name, e.testSource(ctx, sourceConn(sec, job, s, temp), s))
+	}
+	return out
+}
+
+func (e *Engine) testSource(ctx context.Context, conn dbdump.Conn, s config.Source) error {
+	d, err := e.OpenDB(conn)
+	if err != nil {
+		return err
+	}
+	if err := d.Tools(); err != nil {
+		return err
+	}
+	if err := d.Ping(ctx); err != nil {
+		return err
+	}
+	have, err := d.List(ctx)
+	if err != nil {
+		return err
+	}
+	if s.All && len(have) == 0 {
+		return errors.New("no databases found")
+	}
+	if !s.All {
+		for _, n := range s.Databases {
+			if ok, err := d.Exists(ctx, n); err != nil || !ok {
+				return errors.Join(err, fmt.Errorf("database %q does not exist", n))
+			}
+		}
+	}
+	return nil
+}
