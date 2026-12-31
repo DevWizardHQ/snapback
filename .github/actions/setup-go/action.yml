@@ -1,0 +1,26 @@
+name: Set up Go
+description: Installs Go with a module and build cache of its own for each job
+inputs:
+  cache:
+    description: Name of the cache; jobs that build in the same way can share one
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      id: go
+      with:
+        go-version-file: go.mod
+        cache: false
+    - id: dirs
+      shell: bash
+      run: |
+        echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+        echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ${{ steps.dirs.outputs.mod }}
+          ${{ steps.dirs.outputs.build }}
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+        restore-keys: go-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache }}-${{ steps.go.outputs.go-version }}-

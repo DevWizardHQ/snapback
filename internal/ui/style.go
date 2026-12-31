@@ -1,0 +1,65 @@
+package ui
+
+import (
+	"strings"
+	"time"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/DevWizardHQ/snapback/internal/runner"
+)
+
+func fg(c string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(c)) }
+
+var (
+	red    = fg("1")
+	green  = fg("2")
+	yellow = fg("3")
+	accent = fg("6")
+	faint  = lipgloss.NewStyle().Faint(true)
+	bold   = lipgloss.NewStyle().Bold(true)
+)
+
+func good(s string) string { return green.Render("✓ " + s) }
+func bad(s string) string  { return red.Render("✗ " + s) }
+func warn(s string) string { return yellow.Render("! " + s) }
+func off(s string) string  { return faint.Render("– " + s) }
+
+func clean(s string) string { return runner.Clean(s) }
+
+func cleanLines(s string) string { return runner.CleanLines(s) }
+
+func cut(s string, width int) string { return ansi.Truncate(s, max(width, 0), "…") }
+
+func pad(s string, width int) string {
+	return s + strings.Repeat(" ", max(0, width-ansi.StringWidth(s)))
+}
+
+// wrap breaks text into lines and puts indent before each.
+func wrap(s string, width int, indent string) string {
+	s = ansi.Wrap(s, max(10, width-ansi.StringWidth(indent)-1), "")
+	return indent + strings.ReplaceAll(s, "\n", "\n"+indent)
+}
+
+func dayStart(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// when names a moment the way people do.
+func when(t, now time.Time) string {
+	t = t.In(now.Location())
+	days := int(dayStart(t).Sub(dayStart(now)).Hours() / 24)
+	switch {
+	case days == 0:
+		return "today " + t.Format("15:04")
+	case days == -1:
+		return "yesterday " + t.Format("15:04")
+	case days == 1:
+		return "tomorrow " + t.Format("15:04")
+	case days < 0 && days > -7:
+		return plural(-days, "day") + " ago"
+	}
+	return t.Format("2006-01-02 15:04")
+}

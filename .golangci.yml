@@ -1,0 +1,14 @@
+version: "2"
+linters:
+  settings:
+    staticcheck:
+      checks: [all, -ST1000, -ST1003, -ST1005, -ST1016, -ST1020, -ST1021, -ST1022, -QF1008]
+  exclusions:
+    presets: [std-error-handling]
+    rules:
+      # The age packages of Ubuntu 24.04 and Debian 12 cannot open post-quantum keys.
+      - linters: [staticcheck]
+        path: internal/crypt/
+        text: post-quantum
+      - linters: [errcheck]
+        path: _test\.go

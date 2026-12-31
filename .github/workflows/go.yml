@@ -1,0 +1,173 @@
+name: Go
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+env:
+  TOOLS_RCLONE: v1.76.1
+
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-go
+        with:
+          cache: unit
+      - name: Format
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -race ./...
+
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-go
+        with:
+          cache: quality
+      - name: Lint
+        uses: golangci/golangci-lint-action@v10
+        with:
+          version: v2.16.0
+      - name: Known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Release build
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean
+
+  rclone:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [v1.57.0, v1.60.1]
+    name: rclone (${{ matrix.version }})
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-go
+        with:
+          cache: rclone
+      - name: Start storage
+        run: |
+          mkdir -p /tmp/s3
+          docker run -d --name s3 -p 9000:7070 -v /tmp/s3:/data -e ROOT_ACCESS_KEY=snapback -e ROOT_SECRET_KEY=snapback-secret versity/versitygw:v1.12.0 posix /data
+      - name: Install rclone
+        run: |
+          curl -fsSL "https://downloads.rclone.org/${{ matrix.version }}/rclone-${{ matrix.version }}-linux-amd64.deb" -o ~/rclone.deb
+          sudo dpkg -i ~/rclone.deb
+          rclone version
+      - name: Test
+        run: SNAPBACK_TEST_S3=http://snapback:snapback-secret@127.0.0.1:9000 go test ./internal/storage -run TestRealRclone -v
+
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-go
+        with:
+          cache: install
+      - name: Lint the scripts
+        run: shellcheck install.sh test/install/run.sh test/install/lifecycle.sh
+      - name: Install script
+        run: go test -tags integration ./test/install
+      - name: Install, update, go back and uninstall on real systems
+        run: test/install/run.sh
+
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - db: mysql
+            image: mysql:8.4
+            env: MYSQL_ROOT_PASSWORD=rootpw
+            port: 3306
+            var: SNAPBACK_TEST_MYSQL=mysql://root:rootpw@127.0.0.1:3306
+            packages: mysql-client
+          - db: mariadb
+            image: mariadb:11
+            env: MARIADB_ROOT_PASSWORD=rootpw
+            port: 3306
+            var: SNAPBACK_TEST_MARIADB=mariadb://root:rootpw@127.0.0.1:3306
+            packages: mariadb-client
+          - db: postgres
+            image: postgres:17
+            env: POSTGRES_PASSWORD=rootpw
+            port: 5432
+            var: SNAPBACK_TEST_POSTGRES=postgresql://postgres:rootpw@127.0.0.1:5432
+            packages: postgresql-client-17
+    name: integration (${{ matrix.db }})
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-go
+        with:
+          cache: integration
+      - name: Start servers
+        run: |
+          docker run -d --name db -e ${{ matrix.env }} -p ${{ matrix.port }}:${{ matrix.port }} ${{ matrix.image }}
+          mkdir -p /tmp/s3
+          docker run -d --name s3 -p 9000:7070 -v /tmp/s3:/data -e ROOT_ACCESS_KEY=snapback -e ROOT_SECRET_KEY=snapback-secret versity/versitygw:v1.12.0 posix /data
+      - name: rclone from the cache
+        id: rclone
+        uses: actions/cache@v6
+        with:
+          path: ~/rclone.deb
+          key: rclone-${{ runner.arch }}-${{ env.TOOLS_RCLONE }}
+      - name: Download rclone
+        if: steps.rclone.outputs.cache-hit != 'true'
+        run: curl -fsSL "https://downloads.rclone.org/$TOOLS_RCLONE/rclone-$TOOLS_RCLONE-linux-amd64.deb" -o ~/rclone.deb
+      - name: Install tools
+        run: |
+          if [ "${{ matrix.db }}" = postgres ]; then
+            sudo apt-get install -y postgresql-common
+            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          fi
+          sudo apt-get update
+          if [ "${{ matrix.db }}" = mariadb ]; then sudo apt-get remove -y 'mysql-client*'; fi
+          sudo apt-get install -y ${{ matrix.packages }} age zstd zip
+          sudo dpkg -i ~/rclone.deb
+      - name: Wait for the database
+        run: |
+          for i in $(seq 60); do
+            case "${{ matrix.db }}" in
+              postgres) pg_isready -h 127.0.0.1 && break ;;
+              *) (mysqladmin -h 127.0.0.1 -uroot -prootpw ping || mariadb-admin -h 127.0.0.1 -uroot -prootpw ping) 2>/dev/null && break ;;
+            esac
+            sleep 2
+          done
+          sleep 3
+      - name: Test
+        run: |
+          export "${{ matrix.var }}"
+          export SNAPBACK_TEST_S3=http://snapback:snapback-secret@127.0.0.1:9000
+          go test -tags integration ./internal/dbdump ./internal/storage ./test/e2e
+      - name: Server log
+        if: failure()
+        run: |
+          docker logs db | tail -50
+          docker logs s3 | tail -50

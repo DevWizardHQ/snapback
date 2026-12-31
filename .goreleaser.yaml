@@ -1,0 +1,52 @@
+version: 2
+
+builds:
+  - main: ./cmd/snapback
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags: ["-s -w -X github.com/DevWizardHQ/snapback/internal/engine.Version={{ .Version }}"]
+
+archives:
+  - files: [LICENSE.md, README.md]
+
+checksum:
+  name_template: checksums.txt
+  extra_files:
+    - glob: install.sh
+
+changelog:
+  use: github
+  abbrev: 7
+  groups:
+    - title: Features
+      regexp: '^feat(\(.+\))?!?:'
+      order: 0
+    - title: Fixes
+      regexp: '^fix(\(.+\))?!?:'
+      order: 1
+    - title: Other changes
+      order: 2
+  filters:
+    exclude: ['^docs', '^test', '^ci', '^chore', '^Merge ', '^Update CHANGELOG']
+
+release:
+  prerelease: auto
+  extra_files:
+    - glob: install.sh
+  header: "{{ .TagBody }}"
+  # The program shows its users only what stands before the mark.
+  footer: |
+    <!-- install -->
+    ## Install
+
+    ```bash
+    curl -fsSL https://github.com/DevWizardHQ/snapback/releases/download/{{ .Tag }}/install.sh | sudo sh -s -- {{ .Version }}
+    ```
+
+    An installed Snapback 2 updates itself: `sudo snapback update`.
+    {{ if not .Prerelease }}
+    `snapback update` of version 1 answers "Invalid script downloaded" and changes nothing; run the command above instead. Version 1 stays in charge until you switch.
+    {{ end }}

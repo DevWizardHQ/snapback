@@ -1,0 +1,228 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/DevWizardHQ/snapback/internal/crypt"
+	"github.com/robfig/cron/v3"
+)
+
+const CurrentVersion = 1
+
+var nameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+func ValidName(s string) bool { return nameRule.MatchString(s) }
+
+func checkName(kind, s string) error {
+	if !ValidName(s) {
+		return fmt.Errorf("%s %q: use 1 to 40 lower-case letters, digits and dashes", kind, s)
+	}
+	return nil
+}
+
+// cronField leaves out what the parser allows but classic cron may not: "?" and "5/15".
+var cronField = regexp.MustCompile(`(?i)^(\*(/\d+)?|[0-9a-z]+(-[0-9a-z]+(/\d+)?)?)(,(\*(/\d+)?|[0-9a-z]+(-[0-9a-z]+(/\d+)?)?))*$`)
+
+var daysTo7 = regexp.MustCompile(`^(\d)-7(?:/(\d+))?$`)
+
+// sundayAsZero rewrites day 7, which cron accepts for Sunday and the parser does not.
+func sundayAsZero(field string) string {
+	parts := strings.Split(field, ",")
+	for i, p := range parts {
+		if p == "7" {
+			parts[i] = "0"
+		}
+		m := daysTo7.FindStringSubmatch(p)
+		if m == nil {
+			continue
+		}
+		from, _ := strconv.Atoi(m[1])
+		step, _ := strconv.Atoi(m[2])
+		if m[2] != "" && step == 0 {
+			continue
+		}
+		var days []string
+		for d := from; d <= 7; d += max(step, 1) {
+			days = append(days, strconv.Itoa(d%7))
+		}
+		if len(days) > 0 {
+			parts[i] = strings.Join(days, ",")
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+func ParseSchedule(spec string) (cron.Schedule, error) {
+	if len(strings.Fields(spec)) != 5 || strings.ContainsAny(spec, "\n\r%=") {
+		return nil, fmt.Errorf("schedule %q: expected five cron fields, such as \"0 2 * * *\"", spec)
+	}
+	fields := strings.Fields(spec)
+	for _, f := range fields {
+		if !cronField.MatchString(f) {
+			return nil, fmt.Errorf("schedule %q: %q is not something every cron understands", spec, f)
+		}
+	}
+	fields[4] = sundayAsZero(fields[4])
+	s, err := cron.ParseStandard(strings.Join(fields, " "))
+	if err != nil {
+		return nil, fmt.Errorf("schedule %q: %w", spec, err)
+	}
+	return s, nil
+}
+
+func (c Config) Validate() error {
+	if c.Server.Name != "" {
+		if err := checkName("server name", c.Server.Name); err != nil {
+			return err
+		}
+	}
+	for _, name := range sortedKeys(c.Destinations) {
+		if err := checkName("destination name", name); err != nil {
+			return err
+		}
+		if err := c.Destinations[name].validate(); err != nil {
+			return fmt.Errorf("destination %s: %w", name, err)
+		}
+	}
+	for _, name := range sortedKeys(c.Jobs) {
+		if err := checkName("job name", name); err != nil {
+			return err
+		}
+		if err := c.validateJob(c.Jobs[name]); err != nil {
+			return fmt.Errorf("job %s: %w", name, err)
+		}
+	}
+	for _, ch := range c.Notify {
+		if err := checkName("notification name", ch.Name); err != nil {
+			return err
+		}
+		switch ch.Type {
+		case "slack", "discord", "webhook":
+		default:
+			return fmt.Errorf("notification %s: unknown type %q", ch.Name, ch.Type)
+		}
+	}
+	return nil
+}
+
+func (d Destination) validate() error {
+	switch d.Type {
+	case "s3":
+	case "rclone":
+		if d.Remote == "" || strings.ContainsAny(d.Remote, ":/,\n") {
+			return errors.New("remote: enter the name of an existing rclone remote")
+		}
+	default:
+		return fmt.Errorf("unknown type %q", d.Type)
+	}
+	if d.Bucket == "" {
+		return errors.New("bucket is empty")
+	}
+	if d.Path != "" && (path.Clean(d.Path) != d.Path || path.IsAbs(d.Path) || d.Path == ".." || strings.HasPrefix(d.Path, "../")) {
+		return fmt.Errorf("path %q must be a plain relative path", d.Path)
+	}
+	return nil
+}
+
+func (c Config) validateJob(j Job) error {
+	if len(j.Sources) == 0 {
+		return errors.New("needs at least one source")
+	}
+	seen := map[string]bool{}
+	for _, s := range j.Sources {
+		if err := checkName("source name", s.Name); err != nil {
+			return err
+		}
+		if seen[s.Name] {
+			return fmt.Errorf("source %s is listed twice", s.Name)
+		}
+		seen[s.Name] = true
+		if err := s.validate(); err != nil {
+			return fmt.Errorf("source %s: %w", s.Name, err)
+		}
+	}
+	if len(j.Destinations) == 0 {
+		return errors.New("needs a destination")
+	}
+	if len(j.Destinations) > 1 {
+		return errors.New("this version supports one destination per job")
+	}
+	if _, ok := c.Destinations[j.Destinations[0]]; !ok {
+		return fmt.Errorf("destination %q does not exist", j.Destinations[0])
+	}
+	if j.Schedule != "" {
+		if _, err := ParseSchedule(j.Schedule); err != nil {
+			return err
+		}
+	}
+	switch j.Encryption.Mode {
+	case "password":
+	case "key":
+		if err := crypt.ValidRecipient(j.Encryption.Recipient); err != nil {
+			return fmt.Errorf("encryption public key: %w", err)
+		}
+	default:
+		return fmt.Errorf("encryption mode %q: use \"password\" or \"key\"", j.Encryption.Mode)
+	}
+	return j.Retention.Validate()
+}
+
+func (s Source) validate() error {
+	switch s.Type {
+	case "mysql", "mariadb", "postgresql":
+		if len(s.Databases) == 0 && !s.All {
+			return errors.New("databases: choose at least one, or all")
+		}
+		names := slices.Sorted(slices.Values(s.Databases))
+		if len(slices.Compact(names)) != len(s.Databases) {
+			return errors.New("databases: one is named twice")
+		}
+	case "files":
+		if len(s.Paths) == 0 {
+			return errors.New("paths: choose at least one")
+		}
+		for _, p := range s.Paths {
+			if !filepath.IsAbs(p) {
+				return fmt.Errorf("path %q must be absolute", p)
+			}
+		}
+	default:
+		return fmt.Errorf("unknown type %q", s.Type)
+	}
+	return nil
+}
+
+func (r Retention) Validate() error {
+	counts := []int{r.Last, r.Daily, r.Weekly, r.Monthly, r.Yearly, r.KeepAllDays}
+	total := 0
+	for _, n := range counts {
+		if n < 0 {
+			return errors.New("retention numbers cannot be negative")
+		}
+		total += n
+	}
+	if r.MaxSizeMB < 0 {
+		return errors.New("retention size limit cannot be negative")
+	}
+	if total == 0 {
+		return errors.New("retention would keep nothing: set at least one number")
+	}
+	return nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
