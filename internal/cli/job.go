@@ -1,0 +1,561 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/DevWizardHQ/snapback/internal/config"
+	"github.com/DevWizardHQ/snapback/internal/crypt"
+	"github.com/DevWizardHQ/snapback/internal/state"
+)
+
+type jobFlags struct {
+	cmd                         *cobra.Command
+	db, files                   config.Source
+	source, removeSource        string
+	dbSource                    string
+	noPassword, newPassword     bool
+	destination, schedule, mode string
+	publicKey                   string
+	retention                   config.Retention
+	notifySuccess               bool
+	password, backupPassword    *secretFlags
+}
+
+func (f *jobFlags) add(c *cobra.Command) {
+	f.cmd = c
+	fl := c.Flags()
+	fl.StringVar(&f.source, "source", "", "name of the source these flags describe")
+	fl.StringVar(&f.db.Type, "type", "", "database type: mysql, mariadb or postgresql")
+	fl.StringVar(&f.db.Host, "host", "localhost", "database host")
+	fl.IntVar(&f.db.Port, "port", 0, "database port")
+	fl.StringVar(&f.db.Socket, "socket", "", "database socket")
+	fl.StringVar(&f.db.User, "user", "", "database user")
+	f.password = (&secretFlags{name: "password", what: "database password"}).add(c)
+	fl.BoolVar(&f.noPassword, "no-password", false, "the database account has no password")
+	fl.StringArrayVar(&f.db.Databases, "database", nil, "database to back up (repeatable)")
+	fl.BoolVar(&f.db.All, "all-databases", false, "back up every database, also ones made later")
+	fl.StringArrayVar(&f.files.Paths, "path", nil, "file or folder to back up (repeatable)")
+	fl.StringArrayVar(&f.files.Exclude, "exclude", nil, "path or pattern to leave out (repeatable)")
+	fl.BoolVar(&f.files.FollowSymlinks, "follow-symlinks", false, "back up what links point to")
+	fl.StringVar(&f.destination, "destination", "", "where the backups go")
+	fl.StringVar(&f.schedule, "schedule", "", "cron expression, such as \"0 2 * * *\"; empty means by hand only")
+	fl.StringVar(&f.mode, "encryption", "password", "\"password\" or \"key\"")
+	fl.StringVar(&f.publicKey, "public-key", "", "use this age public key; you already have its private key")
+	f.backupPassword = (&secretFlags{name: "backup-password", what: "backup password"}).add(c)
+	d := config.DefaultRetention()
+	fl.IntVar(&f.retention.Last, "last", d.Last, "keep this many of the newest backups")
+	fl.IntVar(&f.retention.Daily, "daily", d.Daily, "keep one for each of this many days")
+	fl.IntVar(&f.retention.Weekly, "weekly", d.Weekly, "keep one for each of this many weeks")
+	fl.IntVar(&f.retention.Monthly, "monthly", d.Monthly, "keep one for each of this many months")
+	fl.IntVar(&f.retention.Yearly, "yearly", d.Yearly, "keep one for each of this many years")
+	fl.IntVar(&f.retention.KeepAllDays, "keep-all-days", 0, "keep every backup of this many days")
+	fl.Int64Var(&f.retention.MaxSizeMB, "max-size-mb", 0, "delete the oldest above this size; 0 is no limit")
+	fl.BoolVar(&f.notifySuccess, "notify-success", false, "notify after good backups too")
+}
+
+func (f *jobFlags) changed(names ...string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return f.cmd.Flags().Changed(n) })
+}
+
+// set copies a flag's value only when the person gave it.
+func set[T any](f *jobFlags, name string, to *T, value T) {
+	if f.changed(name) {
+		*to = value
+	}
+}
+
+func (a *app) jobCmd() *cobra.Command {
+	c := &cobra.Command{Use: "job", Short: "Manage backup jobs", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error { return c.Help() }}
+	c.AddCommand(&cobra.Command{Use: "list", Short: "List jobs", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return a.jobList() }})
+
+	var add, edit jobFlags
+	addCmd := &cobra.Command{Use: "add <name>", Short: "Make a job", Args: cobra.ExactArgs(1),
+		Example: `  snapback job add shop --type mysql --user backup --database shop --schedule "0 2 * * *"
+  snapback job add www --path /var/www/html --exclude node_modules --encryption key`,
+		RunE: func(c *cobra.Command, args []string) error { return a.jobSave(c.Context(), args[0], &add, true) }}
+	add.add(addCmd)
+	editCmd := &cobra.Command{Use: "edit <name>", Short: "Change a job; only the flags you give are changed", Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error { return a.jobSave(c.Context(), args[0], &edit, false) }}
+	edit.add(editCmd)
+	editCmd.Flags().StringVar(&edit.removeSource, "remove-source", "", "remove this source from the job")
+	editCmd.Flags().BoolVar(&edit.newPassword, "new-password", false, "make a new backup password; older backups keep theirs")
+
+	var yes bool
+	remove := &cobra.Command{Use: "remove <name>", Short: "Remove a job; its backups stay in storage", Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error { return a.jobRemove(c.Context(), args[0], yes) }}
+	remove.Flags().BoolVar(&yes, "yes", false, "do not ask")
+
+	password := &secretFlags{name: "password", what: "backup password"}
+	key := &secretFlags{name: "key", what: "private key"}
+	enable := &cobra.Command{Use: "enable <name>", Short: "Let a job run", Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error { return a.jobEnable(c.Context(), args[0], password, key) }}
+	password.add(enable)
+	key.add(enable)
+	disable := &cobra.Command{Use: "disable <name>", Short: "Stop a job from running", Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			if err := a.changeJob(args[0], func(j *config.Job) error { j.Enabled = false; return nil }); err != nil {
+				return err
+			}
+			a.say("Job %s is disabled", args[0])
+			return a.applySchedule(c.Context())
+		}}
+	c.AddCommand(addCmd, editCmd, remove, enable, disable)
+	return c
+}
+
+func missingJob(name string) error {
+	return fmt.Errorf("job %q does not exist; see: snapback job list", name)
+}
+
+func (a *app) changeJob(name string, f func(*config.Job) error) error {
+	return a.eng.Store.Update(func(c *config.Config, _ *config.Secrets) error {
+		j, ok := c.Jobs[name]
+		if !ok {
+			return missingJob(name)
+		}
+		if err := f(&j); err != nil {
+			return err
+		}
+		c.Jobs[name] = j
+		return nil
+	})
+}
+
+func (a *app) jobList() error {
+	c, _, err := a.settings()
+	if err != nil {
+		return err
+	}
+	if len(c.Jobs) == 0 {
+		fmt.Fprintln(a.out, "No jobs yet. Make one with: snapback job add")
+		return nil
+	}
+	w := tabwriter.NewWriter(a.out, 2, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "JOB\tSTATE\tSCHEDULE\tLAST RUN\tDESTINATION\tENCRYPTION")
+	for _, name := range sorted(c.Jobs) {
+		j := c.Jobs[name]
+		status, plan, last := "enabled", j.Schedule, "never"
+		if !j.Enabled {
+			status = "disabled"
+		}
+		if plan == "" {
+			plan = "by hand"
+		}
+		if runs, err := state.Last(a.eng.Paths, name, 1); err == nil && len(runs) > 0 {
+			last = runs[0].Result + " " + timeText(runs[0].Started)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", name, status, plan, last, strings.Join(j.Destinations, ", "), j.Encryption.Mode)
+	}
+	return w.Flush()
+}
+
+// change is everything a job command wants to save, collected before anything is written.
+type change struct {
+	job        config.Job
+	dbPassword map[string]string
+	password   string
+	prove      func(ctx context.Context) (bool, error)
+}
+
+func (a *app) jobSave(ctx context.Context, name string, f *jobFlags, isNew bool) error {
+	if !config.ValidName(name) {
+		return usage("job name %q: use small letters, numbers and dashes", name)
+	}
+	c, sec, err := a.settings()
+	if err != nil && !errors.Is(err, config.ErrNoConfig) {
+		return err
+	}
+	old, exists := c.Jobs[name]
+	switch {
+	case isNew && exists:
+		return fmt.Errorf("job %s exists; change it with: snapback job edit %s", name, name)
+	case !isNew && !exists:
+		return missingJob(name)
+	case isNew:
+		old = config.Job{Enabled: true, Retention: config.DefaultRetention()}
+	}
+	ch := change{job: old, dbPassword: map[string]string{}}
+	ch.job.Sources = slices.Clone(old.Sources)
+	if err := f.applySources(&ch.job); err != nil {
+		return err
+	}
+	if err := f.applyRest(a, c, &ch.job); err != nil {
+		return err
+	}
+	if err := a.sourcePassword(ctx, name, f, &ch, sec); err != nil {
+		return err
+	}
+	if err := a.encryption(ctx, f, &ch, isNew); err != nil {
+		return err
+	}
+	check := c
+	check.Jobs = map[string]config.Job{name: ch.job}
+	if err := check.Validate(); err != nil {
+		return err
+	}
+	return a.saveJob(ctx, name, ch, isNew)
+}
+
+func (a *app) saveJob(ctx context.Context, name string, ch change, isNew bool) error {
+	proven := true
+	if ch.prove != nil && !isNew {
+		var err error
+		if proven, err = ch.prove(ctx); err != nil || !proven {
+			return errors.Join(err, errors.New("the backup password or key was not changed"))
+		}
+	}
+	if ch.prove != nil && isNew {
+		ch.job.Enabled = false
+	} else {
+		ch.job.Encryption.Saved = true
+	}
+	write := func() error {
+		return a.eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
+			if c.Jobs == nil {
+				c.Jobs = map[string]config.Job{}
+			}
+			c.Jobs[name] = ch.job
+			put(&s.Databases, ch.dbPassword)
+			for key := range s.Databases {
+				job, source, _ := strings.Cut(key, "/")
+				if job == name && !slices.ContainsFunc(ch.job.Sources, func(s config.Source) bool { return s.Name == source }) {
+					delete(s.Databases, key)
+				}
+			}
+			if ch.password != "" && (len(s.Passwords[name]) == 0 || s.Passwords[name][0] != ch.password) {
+				others := slices.DeleteFunc(s.Passwords[name], func(p string) bool { return p == ch.password })
+				put(&s.Passwords, map[string][]string{name: append([]string{ch.password}, others...)})
+			}
+			return nil
+		})
+	}
+	if err := write(); err != nil {
+		return err
+	}
+	if ch.prove != nil && isNew {
+		ok, err := ch.prove(ctx)
+		if !ok {
+			a.warn("job %s is saved but disabled, because the password or key was not typed back; finish with: snapback job enable %s", name, name)
+			if err != nil {
+				return err
+			}
+			return errReported
+		}
+		if err := a.changeJob(name, func(j *config.Job) error { j.Enabled, j.Encryption.Saved = true, true; return nil }); err != nil {
+			return err
+		}
+	}
+	a.say("Job %s is saved", name)
+	if err := a.applySchedule(ctx); err != nil {
+		return err
+	}
+	if isNew {
+		if !a.runChecks(ctx, name, false) {
+			a.warn("the job is saved, but some checks failed")
+		}
+	}
+	return nil
+}
+
+func put[V any](m *map[string]V, add map[string]V) {
+	if *m == nil {
+		*m = map[string]V{}
+	}
+	for k, v := range add {
+		(*m)[k] = v
+	}
+}
+
+var (
+	dbFlags   = []string{"type", "host", "port", "socket", "user", "database", "all-databases", "password-file", "password-stdin", "no-password"}
+	fileFlags = []string{"path", "exclude", "follow-symlinks"}
+)
+
+func (f *jobFlags) applySources(j *config.Job) error {
+	if f.removeSource != "" {
+		n := len(j.Sources)
+		j.Sources = slices.DeleteFunc(j.Sources, func(s config.Source) bool { return s.Name == f.removeSource })
+		if len(j.Sources) == n {
+			return fmt.Errorf("source %q does not exist", f.removeSource)
+		}
+	}
+	db, files := f.changed(dbFlags...), f.changed(fileFlags...)
+	if f.source != "" && db == files {
+		return usage("--source names one source; give either database flags or file flags with it")
+	}
+	if db {
+		s, err := f.pick(j, "db", false)
+		if err != nil {
+			return err
+		}
+		if s.Type == "" && f.db.Type == "" {
+			return usage("a new database source needs --type mysql, mariadb or postgresql")
+		}
+		if s.Type == "" {
+			s.Host = f.db.Host
+		}
+		set(f, "type", &s.Type, f.db.Type)
+		set(f, "host", &s.Host, f.db.Host)
+		set(f, "port", &s.Port, f.db.Port)
+		set(f, "socket", &s.Socket, f.db.Socket)
+		set(f, "user", &s.User, f.db.User)
+		if f.changed("database") {
+			s.Databases, s.All = f.db.Databases, false
+		}
+		if f.db.All {
+			s.Databases, s.All = nil, true
+		}
+	}
+	if files {
+		s, err := f.pick(j, "files", true)
+		if err != nil {
+			return err
+		}
+		s.Type = "files"
+		set(f, "path", &s.Paths, f.files.Paths)
+		set(f, "exclude", &s.Exclude, f.files.Exclude)
+		set(f, "follow-symlinks", &s.FollowSymlinks, f.files.FollowSymlinks)
+	}
+	if len(j.Sources) == 0 {
+		return usage("say what to back up: --type and --database for a database, --path for files")
+	}
+	return nil
+}
+
+// pick finds the source the flags are about, or adds a new one.
+func (f *jobFlags) pick(j *config.Job, fallback string, files bool) (*config.Source, error) {
+	name := f.source
+	if name == "" {
+		var same []string
+		for _, s := range j.Sources {
+			if s.IsFiles() == files {
+				same = append(same, s.Name)
+			}
+		}
+		if len(same) > 1 {
+			return nil, usage("choose one with --source: %s", strings.Join(same, ", "))
+		}
+		name = append(same, fallback)[0]
+	}
+	i := slices.IndexFunc(j.Sources, func(s config.Source) bool { return s.Name == name })
+	if i < 0 {
+		j.Sources = append(j.Sources, config.Source{Name: name})
+		i = len(j.Sources) - 1
+	} else if j.Sources[i].IsFiles() != files {
+		return nil, usage("source %s is of another kind", name)
+	}
+	if !files {
+		f.dbSource = name
+	}
+	return &j.Sources[i], nil
+}
+
+func (f *jobFlags) applyRest(a *app, c config.Config, j *config.Job) error {
+	if len(j.Destinations) == 0 || f.changed("destination") {
+		name, err := a.onlyDestination(f.destination)
+		if errors.Is(err, config.ErrNoConfig) {
+			err = errors.New("there is no destination yet; make one with: snapback destination add")
+		}
+		if err != nil {
+			return err
+		}
+		j.Destinations = []string{name}
+	}
+	if f.changed("schedule") && f.schedule != "" {
+		if _, err := config.ParseSchedule(f.schedule); err != nil {
+			return usage("%v", err)
+		}
+	}
+	set(f, "schedule", &j.Schedule, f.schedule)
+	set(f, "notify-success", &j.NotifySuccess, f.notifySuccess)
+	r, from := &j.Retention, f.retention
+	set(f, "last", &r.Last, from.Last)
+	set(f, "daily", &r.Daily, from.Daily)
+	set(f, "weekly", &r.Weekly, from.Weekly)
+	set(f, "monthly", &r.Monthly, from.Monthly)
+	set(f, "yearly", &r.Yearly, from.Yearly)
+	set(f, "keep-all-days", &r.KeepAllDays, from.KeepAllDays)
+	set(f, "max-size-mb", &r.MaxSizeMB, from.MaxSizeMB)
+	return nil
+}
+
+func (a *app) sourcePassword(ctx context.Context, job string, f *jobFlags, ch *change, sec config.Secrets) error {
+	if !f.changed(dbFlags...) {
+		return nil
+	}
+	key := job + "/" + f.dbSource
+	_, saved := sec.Databases[key]
+	if f.noPassword {
+		ch.dbPassword[key] = ""
+		return nil
+	}
+	if saved && !f.password.given() {
+		return nil
+	}
+	text, err := f.password.get(ctx, a)
+	ch.dbPassword[key] = text
+	return err
+}
+
+func (a *app) encryption(ctx context.Context, f *jobFlags, ch *change, isNew bool) error {
+	e := &ch.job.Encryption
+	mode := f.mode
+	if f.publicKey != "" {
+		if f.changed("encryption") && mode != "key" {
+			return usage("--public-key belongs to --encryption key")
+		}
+		mode = "key"
+	} else if !f.changed("encryption") && !isNew {
+		mode = e.Mode
+	}
+	switch mode {
+	case "password", "key":
+	default:
+		return usage("--encryption %q: use \"password\" or \"key\"", mode)
+	}
+	if mode == "key" && (f.backupPassword.given() || f.newPassword) {
+		return usage("a job with a key has no backup password")
+	}
+	wantsNew := isNew || mode != e.Mode || f.publicKey != "" || f.backupPassword.given() || f.newPassword
+	if !wantsNew {
+		return nil
+	}
+	*e = config.Encryption{Mode: mode, Recipient: f.publicKey}
+	if f.publicKey != "" {
+		return crypt.ValidRecipient(f.publicKey)
+	}
+	if f.backupPassword.given() {
+		text, err := f.backupPassword.read(a)
+		if err == nil && text == "" {
+			err = errors.New("the backup password is empty")
+		}
+		ch.password = text
+		return err
+	}
+	if !a.tty {
+		return usage("a new password or key must be typed back in a terminal; without one use --backup-password-file or --public-key")
+	}
+	if mode == "key" {
+		private, public, err := crypt.GenerateKey()
+		if err != nil {
+			return err
+		}
+		e.Recipient = public
+		ch.prove = func(ctx context.Context) (bool, error) {
+			a.show("Private key of this job:", private, "Save it now, away from this server. It is not kept here and cannot be shown again.\n"+
+				"Without it nobody can ever open these backups.")
+			return a.prove(ctx, "Paste the private key back from where you saved it", wrongKey(public))
+		}
+		return nil
+	}
+	return a.newPassword(ch)
+}
+
+func (a *app) newPassword(ch *change) error {
+	text, err := crypt.GeneratePassword()
+	if err != nil {
+		return err
+	}
+	ch.password = text
+	ch.prove = func(ctx context.Context) (bool, error) {
+		a.show("Backup password of this job:", text, "Save it now, away from this server. If the server is lost, you need it to open the backups.")
+		return a.prove(ctx, "Type the password back from where you saved it", wrongPassword(text))
+	}
+	return nil
+}
+
+func (a *app) jobEnable(ctx context.Context, name string, password, key *secretFlags) error {
+	c, sec, err := a.settings()
+	if err != nil {
+		return err
+	}
+	j, ok := c.Jobs[name]
+	if !ok {
+		return missingJob(name)
+	}
+	if !j.Encryption.Saved {
+		proof, prompt, wrong := key, "Paste the private key back from where you saved it", wrongKey(j.Encryption.Recipient)
+		if j.Encryption.Mode == "password" {
+			if len(sec.Passwords[name]) == 0 {
+				return fmt.Errorf("job %s has no backup password; set one with: snapback job edit %s --new-password", name, name)
+			}
+			proof, prompt, wrong = password, "Type the password back from where you saved it", wrongPassword(sec.Passwords[name][0])
+		}
+		if proof.given() {
+			text, err := proof.read(a)
+			if err != nil {
+				return err
+			}
+			if problem := wrong(text); problem != "" {
+				return errors.New(problem)
+			}
+		} else {
+			if !a.tty {
+				return usage("prove that the %s is saved with --%s-file", proof.what, proof.name)
+			}
+			ok, err := a.prove(ctx, prompt, wrong)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("job %s stays disabled", name)
+			}
+		}
+	}
+	if err := a.changeJob(name, func(j *config.Job) error { j.Enabled, j.Encryption.Saved = true, true; return nil }); err != nil {
+		return err
+	}
+	a.say("Job %s is enabled", name)
+	return a.applySchedule(ctx)
+}
+
+func (a *app) jobRemove(ctx context.Context, name string, yes bool) error {
+	c, _, err := a.settings()
+	if err != nil {
+		return err
+	}
+	if _, ok := c.Jobs[name]; !ok {
+		return missingJob(name)
+	}
+	if err := a.confirm(ctx, yes, fmt.Sprintf("Remove job %s? Its backups stay in storage.", name)); err != nil {
+		return err
+	}
+	err = a.eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
+		delete(c.Jobs, name)
+		for key := range s.Databases {
+			if strings.HasPrefix(key, name+"/") {
+				delete(s.Databases, key)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	a.say("Job %s is removed. Its backups stay in storage, and its backup password stays in the secrets file", name)
+	return a.applySchedule(ctx)
+}
+
+func (a *app) runChecks(ctx context.Context, job string, always bool) bool {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	good := true
+	for _, c := range a.eng.TestJob(ctx, job) {
+		if c.Err != nil {
+			good = false
+			fmt.Fprintf(a.errOut, "✗ %s: %s\n", c.Name, a.eng.Redactor.String(c.Err.Error()))
+			a.log.write(fmt.Sprintf("check failed: %s: %v", c.Name, a.eng.Redactor.String(c.Err.Error())))
+		} else if always {
+			fmt.Fprintf(a.out, "✓ %s\n", c.Name)
+		}
+	}
+	return good
+}

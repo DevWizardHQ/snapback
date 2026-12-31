@@ -54,3 +54,16 @@ func (e *Engine) IdentityChanged(c config.Config) bool {
 	now := machineID()
 	return c.Server.MachineID != "" && now != "" && c.Server.MachineID != now
 }
+
+// KeepIdentity accepts this machine as the owner of the saved identity.
+func KeepIdentity(c *config.Config) { c.Server.MachineID = machineID() }
+
+// Adopt continues the backups of a server that is gone. The name is its folder, "<name>-<id>".
+func Adopt(c *config.Config, folder string) error {
+	i := strings.LastIndex(folder, "-")
+	if i < 1 || !config.ValidName(folder[:i]) || !config.ValidName(folder[i+1:]) {
+		return fmt.Errorf("server %q is not valid; see: snapback list --all-servers", folder)
+	}
+	c.Server = config.Server{Name: folder[:i], ID: folder[i+1:], MachineID: machineID()}
+	return nil
+}

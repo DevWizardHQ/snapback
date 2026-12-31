@@ -36,3 +36,16 @@ func TestIdentityChanged(t *testing.T) {
 		t.Error("a clone was not noticed")
 	}
 }
+
+func TestAdopt(t *testing.T) {
+	var c config.Config
+	must(t, Adopt(&c, "old-web-ffff00"))
+	if c.Server.Name != "old-web" || c.Server.ID != "ffff00" || c.Server.MachineID == "" {
+		t.Errorf("got %+v", c.Server)
+	}
+	for _, bad := range []string{"web", "-abc", "../x-abc", "web-"} {
+		if err := Adopt(&c, bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

@@ -110,7 +110,7 @@ func (e *Engine) pruneSaved(ctx context.Context, c config.Config, sec config.Sec
 		return "", err
 	}
 	if plan.OverLimitBytes > 0 {
-		return fmt.Sprintf("the backups are %s over the size limit, but nothing more may be deleted", bytesText(plan.OverLimitBytes)), nil
+		return fmt.Sprintf("the backups are %s over the size limit, but nothing more may be deleted", SizeText(plan.OverLimitBytes)), nil
 	}
 	return "", nil
 }

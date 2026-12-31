@@ -56,6 +56,7 @@ type Job struct {
 type Encryption struct {
 	Mode      string `toml:"mode"`
 	Recipient string `toml:"recipient,omitempty"`
+	Saved     bool   `toml:"saved,omitempty"`
 }
 
 type Retention struct {

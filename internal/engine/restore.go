@@ -339,6 +339,15 @@ func (e *Engine) targetConn(c config.Config, sec config.Secrets, job string, d D
 	return dbdump.Conn{}, fmt.Errorf("no database connection is saved for source %q; enter one", d.Source)
 }
 
+// Connection returns the saved connection of a job's source. An empty source is the only one.
+func (e *Engine) Connection(job, source string) (dbdump.Conn, error) {
+	c, sec, err := e.load()
+	if err != nil {
+		return dbdump.Conn{}, err
+	}
+	return e.targetConn(c, sec, job, DBTarget{Source: source}, "")
+}
+
 func (e *Engine) checkTarget(ctx context.Context, t *target) error {
 	e.step("check", t.As)
 	if err := t.driver.Tools(); err != nil {

@@ -74,7 +74,7 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 	case err != nil:
 		e.notify(after, c, sec, job, run.Result, run.Error)
 	case j.NotifySuccess:
-		e.notify(after, c, sec, job, run.Result, fmt.Sprintf("backup %s, %s", m.ID, bytesText(m.Size)))
+		e.notify(after, c, sec, job, run.Result, fmt.Sprintf("backup %s, %s", m.ID, SizeText(m.Size)))
 	}
 	if recordErr != nil {
 		e.notify(after, c, sec, job, "warning", "could not write the history: "+recordErr.Error())

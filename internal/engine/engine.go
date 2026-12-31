@@ -127,7 +127,7 @@ func (e *Engine) safe(err error) error {
 	return &safeError{text: e.Redactor.String(err.Error()), err: err}
 }
 
-func bytesText(n int64) string {
+func SizeText(n int64) string {
 	units := []string{"B", "KB", "MB", "GB", "TB"}
 	f, i := float64(n), 0
 	for f >= 1024 && i < len(units)-1 {
