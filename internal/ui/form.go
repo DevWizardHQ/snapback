@@ -25,9 +25,9 @@ type page struct {
 	check  func() job    // reads the values, then runs apart from them; the form stays here when it fails
 	forget *string       // a secret that is emptied when the check fails
 	busy   string
-	info   func() string  // stands above the fields
-	open   func() tea.Cmd // may show another screen instead of going on
-	again  func() bool    // shows the page once more, with its last field active
+	info   func() string              // stands above the fields
+	open   func(next tea.Msg) tea.Cmd // may show something else first; next goes on with the page
+	again  func() bool                // shows the page once more, with its last field active
 }
 
 // job may take long. What it finds goes into the values by the returned function.
@@ -208,7 +208,7 @@ func (f *form) update(msg tea.Msg) tea.Cmd {
 func (f *form) proceed() tea.Cmd {
 	p := f.pages[f.at]
 	if p.open != nil {
-		if cmd := p.open(); cmd != nil {
+		if cmd := p.open(nextPageMsg{f, f.at}); cmd != nil {
 			return cmd
 		}
 	}

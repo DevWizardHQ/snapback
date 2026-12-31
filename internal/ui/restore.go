@@ -394,6 +394,7 @@ func (r *restore) pages() []page {
 		}},
 		{title: "Database server", skip: func() bool { return noDB() || !r.elsewhere() }, info: func() string { return "It is used only for this restore, and not saved." },
 			fields: one(func() huh.Field { return serverKind(&v.Kind) })},
+		clientPage(r.u, &v.Kind, func() bool { return noDB() || !r.elsewhere() }),
 		{title: "Database server", skip: func() bool { return noDB() || !r.elsewhere() }, busy: "Connecting…", check: r.probeOther, fields: func() []huh.Field {
 			return connection(&v.Host, &v.Port, &v.User, &v.Password, "empty when the account has none")
 		}},

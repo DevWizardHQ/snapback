@@ -2,8 +2,10 @@
 package testkit
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -236,17 +238,32 @@ func (f *FakeDB) Load(ctx context.Context, db string, r io.Reader) error {
 type FakeRunner struct {
 	runner.Runner
 	Crontab string
-	Missing []string
+	mu      sync.Mutex
+	missing []string
+	Rclone  string // its version, when it matters
+}
+
+// Lack sets the programs that are not installed.
+func (f *FakeRunner) Lack(names ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.missing = names
 }
 
 func (f *FakeRunner) Look(name string) error {
-	if slices.Contains(f.Missing, name) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if slices.Contains(f.missing, name) {
 		return errors.New(name + " is not installed")
 	}
 	return nil
 }
 
 func (f *FakeRunner) Run(ctx context.Context, c runner.Cmd) error {
+	if c.Name == "rclone" && slices.Equal(c.Args, []string{"version"}) {
+		_, err := fmt.Fprintf(c.Stdout, "rclone v%s\n- os/version: test\n", cmp.Or(f.Rclone, "1.76.1"))
+		return err
+	}
 	if c.Name != "crontab" {
 		return f.Runner.Run(ctx, c)
 	}

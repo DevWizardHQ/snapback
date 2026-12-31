@@ -291,7 +291,7 @@ func TestNewPasswordProvedFirst(t *testing.T) {
 
 func TestNewJobWithoutCron(t *testing.T) {
 	u := shopUI(t)
-	u.w.Run.Missing = []string{"crontab"}
+	u.w.Run.Lack("crontab")
 	toSecret(toEncryption(toDatabases(u, "blog"))).wait("Backup password").paste(u.password("blog")).press("enter")
 	u.wait("Job blog is saved and enabled", "! ", "crontab")
 	if !u.job("blog").Enabled {

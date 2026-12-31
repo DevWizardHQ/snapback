@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -14,7 +15,6 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manage"
-	"github.com/DevWizardHQ/snapback/internal/runner"
 	"github.com/DevWizardHQ/snapback/internal/storage"
 	"github.com/DevWizardHQ/snapback/internal/v1"
 )
@@ -43,8 +43,9 @@ func goOn() tea.Cmd { return func() tea.Msg { return homeMsg{next: true} } }
 type welcome struct {
 	list
 	v1      *manage.V1
-	missing []string
+	missing []manage.Tool
 	loading int
+	looking int
 }
 
 func newWelcome(u *env) screen {
@@ -70,7 +71,8 @@ func newWelcome(u *env) screen {
 			}
 			return push(newImport(u))
 		}},
-		{"c", "Check again", false, func(string) tea.Cmd { w.missing = missingTools(u); return nil }},
+		{"i", "Install", false, func(string) tea.Cmd { return install(w.missing, func(err error) tea.Msg { return installedMsg{err} }) }},
+		{"c", "Check again", false, func(string) tea.Cmd { return w.look() }},
 		{"q", "Quit", false, nil},
 	}}
 	return w
@@ -80,12 +82,28 @@ func (w *welcome) Init() (cmd tea.Cmd) {
 	if c, _, _, err := w.u.m.Settings(); err == nil && c.Server.Name != "" {
 		return goOn()
 	}
-	w.missing = missingTools(w.u)
 	w.loading, cmd = load(w.u.tasks, func(ctx context.Context) (*manage.V1, error) { return w.u.m.FindV1(ctx, "") })
-	return tea.Batch(w.list.Init(), cmd)
+	return tea.Batch(w.list.Init(), w.look(), cmd)
+}
+
+func (w *welcome) look() (cmd tea.Cmd) {
+	w.looking, cmd = load(w.u.tasks, func(ctx context.Context) ([]manage.Tool, error) { return w.u.m.MissingTools(ctx), nil })
+	return cmd
 }
 
 func (w *welcome) Update(msg tea.Msg) (screen, tea.Cmd) {
+	switch msg := msg.(type) {
+	case loaded[[]manage.Tool]:
+		if msg.ID == w.looking && msg.Err == nil {
+			w.missing = msg.Value
+		}
+		return w, nil
+	case installedMsg:
+		if msg.err != nil {
+			return w, tea.Batch(w.look(), tell("The installation did not work: "+w.u.text(msg.err)))
+		}
+		return w, w.look()
+	}
 	if found, ok := msg.(loaded[*manage.V1]); ok {
 		if found.ID == w.loading && found.Err != nil {
 			return w, tell("The settings of Snapback 1 could not be read: " + w.u.text(found.Err))
@@ -101,13 +119,19 @@ func (w *welcome) Update(msg tea.Msg) (screen, tea.Cmd) {
 	return w, cmd
 }
 
-func (w *welcome) Keys() []key.Binding { return w.list.Keys()[:len(w.actions)] }
+func (w *welcome) Keys() []key.Binding {
+	keys := w.list.Keys()[:len(w.actions)]
+	return slices.DeleteFunc(keys, func(k key.Binding) bool { return k.Help().Key == "i" && installCommand(w.missing) == "" })
+}
 
 func (w *welcome) View(width, height int) string {
 	out := []string{"", "   " + bold.Render("What is this server?")}
 	var bottom []string
 	for _, m := range w.missing {
-		bottom = append(bottom, wrap(warn(m), width, "   "))
+		bottom = append(bottom, wrap(warn(clean(m.Problem)), width, "   "))
+		if m.Command != "" {
+			bottom = append(bottom, wrap(faint.Render(clean(m.Command)), width, "     "))
+		}
 	}
 	if len(bottom) > 0 {
 		bottom = append([]string{""}, bottom...)
@@ -115,37 +139,6 @@ func (w *welcome) View(width, height int) string {
 	text := strings.Join(bottom, "\n")
 	out = append(out, w.list.View(width, height-2-strings.Count(text, "\n")))
 	return strings.Join(append(out, text), "\n")
-}
-
-// missingTools names the programs every backup needs, and how to install them.
-func missingTools(u *env) (out []string) {
-	need := []struct{ tool, apt, other string }{{"rclone", "rclone", "rclone"}}
-	if !u.m.Eng.Paths.Root {
-		need = append(need, struct{ tool, apt, other string }{"crontab", "cron", "cronie"})
-	}
-	for _, n := range need {
-		if u.m.Eng.Runner.Look(n.tool) == nil {
-			continue
-		}
-		text := n.tool + " is not installed"
-		if how := installer(u.m.Eng.Runner); strings.HasPrefix(how, "apt") {
-			text += ". Install it with: " + how + " " + n.apt
-		} else if how != "" {
-			text += ". Install it with: " + how + " " + n.other
-		}
-		out = append(out, text)
-	}
-	return out
-}
-
-func installer(r runner.Runner) string {
-	for _, i := range [][2]string{{"apt-get", "apt-get install"}, {"dnf", "dnf install"}, {"yum", "yum install"}, {"apk", "apk add"},
-		{"pacman", "pacman -S"}, {"zypper", "zypper install"}, {"brew", "brew install"}} {
-		if r.Look(i[0]) == nil {
-			return i[1]
-		}
-	}
-	return ""
 }
 
 const newFolder = "The server gets a new, empty backup folder. Its earlier backups stay in the old folder, and are no longer listed or pruned. Go on?"

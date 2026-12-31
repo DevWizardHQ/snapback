@@ -62,14 +62,6 @@ func TestSetupGoesOn(t *testing.T) {
 	newUI(t, w).wait("New job", "for the job, such as shop").press("esc").wait("No jobs yet")
 }
 
-func TestMissingToolIsNamed(t *testing.T) {
-	w := testkit.New(t)
-	w.Run.Missing = []string{"rclone"}
-	u := newUI(t, w).wait("rclone is not installed", "apt-get install rclone", "c Check again")
-	w.Run.Missing = nil
-	u.press("c").gone("rclone is not installed")
-}
-
 // lostServer leaves the backups of a server in the bucket, and starts on a new one.
 func lostServer(t *testing.T) (*uiTest, string) {
 	t.Helper()

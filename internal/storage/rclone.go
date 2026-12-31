@@ -10,9 +10,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
 
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/runner"
@@ -226,15 +229,40 @@ func (s *rclone) Delete(ctx context.Context, name string) error {
 		return fmt.Errorf("refusing to delete %q", name)
 	}
 	err := s.exec(ctx, runner.Cmd{Args: []string{"deletefile", "--retries=1", s.at(name)}})
-	if errors.Is(err, ErrNotFound) {
-		return nil
+	if err != nil && ctx.Err() == nil {
+		// Older versions of rclone do not say that the file was already gone.
+		if _, statErr := s.Stat(ctx, name); errors.Is(statErr, ErrNotFound) {
+			return nil
+		}
 	}
 	return err
 }
 
-func (s *rclone) Check(ctx context.Context) error {
-	if err := s.run.Look("rclone"); err != nil {
+// OldestRclone is the first version that knows how to look at a single file.
+const OldestRclone = "1.57.0"
+
+var rcloneVersion = regexp.MustCompile(`^rclone v(\d+\.\d+\.\d+)`)
+
+// CheckTool tells what is wrong with the installed rclone.
+func CheckTool(ctx context.Context, r runner.Runner) error {
+	if r.Look("rclone") != nil {
 		return errors.New("rclone is not installed")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	if err := r.Run(ctx, runner.Cmd{Name: "rclone", Args: []string{"version"}, Stdout: &out}); err != nil {
+		return err
+	}
+	if v := rcloneVersion.FindStringSubmatch(out.String()); v != nil && semver.Compare("v"+v[1], "v"+OldestRclone) < 0 {
+		return fmt.Errorf("rclone %s is too old; Snapback needs %s or newer", v[1], OldestRclone)
+	}
+	return nil
+}
+
+func (s *rclone) Check(ctx context.Context) error {
+	if err := CheckTool(ctx, s.run); err != nil {
+		return err
 	}
 	name := ".snapback-check-" + strings.ToLower(rand.Text())
 	if err := s.Put(ctx, name, []byte("test\n")); err != nil {

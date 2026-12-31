@@ -110,6 +110,23 @@ func TestDeleteUsesDeletefile(t *testing.T) {
 	}
 }
 
+func TestDeleteOfMissingFileWithOldRclone(t *testing.T) {
+	code := exitFileNotFound
+	f := &fakeRunner{reply: func(c runner.Cmd) error {
+		if c.Args[0] == "deletefile" {
+			return &runner.ExitError{Code: 1, Stderr: "x is a directory or doesn't exist"}
+		}
+		return &runner.ExitError{Code: code}
+	}}
+	if err := s3(t, "AWS", f).Delete(ctx, "x"); err != nil {
+		t.Errorf("missing: %v", err)
+	}
+	code = 1
+	if err := s3(t, "AWS", f).Delete(ctx, "x"); err == nil || !strings.Contains(err.Error(), "directory") {
+		t.Errorf("no answer: %v", err)
+	}
+}
+
 func TestDir(t *testing.T) {
 	if got := Dir(config.Server{Name: "web", ID: "a1b2c3"}, "shop"); got != "web-a1b2c3/shop" {
 		t.Errorf("got %s", got)

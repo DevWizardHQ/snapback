@@ -176,6 +176,7 @@ func (f *jobForm) source() []page {
 			return input("Name", "for this part of the job", &v.Source, newName(has))
 		})},
 		{title: "Database", skip: noDB, fields: one(func() huh.Field { return serverKind(&v.DB.Type) })},
+		clientPage(f.u, &v.DB.Type, noDB),
 		{title: "Database", skip: noDB, busy: "Connecting…", check: f.connect, fields: func() []huh.Field {
 			about := "empty when the account has none"
 			if !f.isNew {
@@ -360,7 +361,7 @@ func (f *jobForm) destination() []page {
 			options = append(options, huh.NewOption(name, name))
 		}
 		return pick("Where to?", "", &v.Destination, append(options, huh.NewOption("Add a destination…", addOne))...)
-	}), open: func() tea.Cmd {
+	}), open: func(tea.Msg) tea.Cmd {
 		if v.Destination != addOne {
 			return nil
 		}

@@ -127,7 +127,7 @@ func TestSaveJobChecksItsName(t *testing.T) {
 func TestFailedScheduleStillSaves(t *testing.T) {
 	w, m := newManager(t)
 	ready(t, w, m)
-	w.Run.Missing = []string{"crontab"}
+	w.Run.Lack("crontab")
 	ch := shopJob(w)
 	ch.Job.Schedule, ch.BackupPassword = "0 3 * * *", ""
 	err := m.SaveJob(context.Background(), "shop", ch, false)

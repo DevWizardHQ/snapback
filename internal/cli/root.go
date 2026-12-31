@@ -55,8 +55,9 @@ type app struct {
 }
 
 func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) int {
-	// cron starts with a short PATH that often lacks rclone and the database tools.
-	_ = os.Setenv("PATH", strings.TrimPrefix(os.Getenv("PATH")+":/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/opt/homebrew/bin", ":"))
+	// cron starts with a short PATH that often lacks rclone and the database tools. Homebrew links neither client.
+	_ = os.Setenv("PATH", strings.TrimPrefix(os.Getenv("PATH")+":/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/opt/homebrew/bin"+
+		":/opt/homebrew/opt/mysql-client/bin:/opt/homebrew/opt/libpq/bin:/usr/local/opt/mysql-client/bin:/usr/local/opt/libpq/bin", ":"))
 	home, _ := os.UserHomeDir()
 	p := paths.Resolve(os.Geteuid(), home)
 	eng, err := newEngine(p)
