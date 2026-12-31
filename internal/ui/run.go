@@ -172,14 +172,13 @@ func (s *runScreen) finish(err error) {
 		}
 	}
 	_, seen, n := s.u.tasks.progress()
+	for _, w := range s.out.Warnings {
+		s.u.logWarning(w)
+	}
 	warnings := append(s.out.Warnings, seen...)
 	total := len(s.out.Warnings) + n
-	for i, w := range warnings {
-		w = clean(s.u.m.Eng.Redactor.String(w))
-		s.u.m.Log.Write("Warning: " + w)
-		if i < shownWarnings {
-			lines = append(lines, warn(w))
-		}
+	for _, w := range warnings[:min(len(warnings), shownWarnings)] {
+		lines = append(lines, warn(clean(s.u.m.Eng.Redactor.String(w))))
 	}
 	if total > shownWarnings {
 		lines = append(lines, warn(fmt.Sprintf("and %d more, see the log", total-shownWarnings)))

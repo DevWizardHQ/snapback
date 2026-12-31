@@ -200,7 +200,9 @@ type restore struct {
 	databases, files []manifest.Item
 
 	v        restoreValues
-	present  map[string][]string // databases on the server, by source
+	mine     map[string][]string // databases on the job's own server, by source
+	theirs   map[string][]string // the same, on the server entered for this restore
+	named    bool                // the suggested names are for that other server
 	saved    bool                // the job's own connection can be used
 	probeErr error
 	other    *dbdump.Conn // the server entered for this restore
@@ -264,8 +266,15 @@ func (r *restore) replaces(i int) bool {
 	return how == "replace" || how == "each" && r.v.Each[i] == "replace"
 }
 
+func (r *restore) present() map[string][]string {
+	if r.elsewhere() {
+		return r.theirs
+	}
+	return r.mine
+}
+
 func (r *restore) exists(i int, name string) bool {
-	return slices.Contains(r.present[r.databases[i].Source], name)
+	return slices.Contains(r.present()[r.databases[i].Source], name)
 }
 
 // overwritten are the databases that lose what they hold now.
@@ -314,8 +323,9 @@ func (r *restore) sources() (out []string) {
 
 // suggest gives each database a name that is free.
 func (r *restore) suggest() {
+	r.named = r.elsewhere()
 	taken := map[string]bool{}
-	for _, names := range r.present {
+	for _, names := range r.present() {
 		for _, n := range names {
 			taken[n] = true
 		}
@@ -341,7 +351,11 @@ func (r *restore) pages() []page {
 	how := func(value *string, here bool) func() []huh.Field {
 		return one(func() huh.Field {
 			var options []huh.Option[string]
-			found := slices.ContainsFunc(r.picked("d"), func(i int) bool { return r.exists(i, r.databases[i].Name) })
+			present := r.theirs
+			if here {
+				present = r.mine
+			}
+			found := slices.ContainsFunc(r.picked("d"), func(i int) bool { return slices.Contains(present[r.databases[i].Source], r.databases[i].Name) })
 			if !here || r.probeErr == nil {
 				options = append(options, huh.NewOption("As new databases; nothing is replaced", "new"))
 			}
@@ -372,7 +386,7 @@ func (r *restore) pages() []page {
 			}
 			return chooseMany("What should be restored?", &v.Picked, options)
 		}), check: r.probeSaved},
-		{skip: func() bool { return noDB() || !r.saved }, fields: how(&v.How, true), info: func() string {
+		{skip: func() bool { return noDB() || !r.saved }, fields: how(&v.How, true), check: r.backHere, info: func() string {
 			if r.probeErr != nil {
 				return bad(r.u.text(r.probeErr))
 			}
@@ -476,8 +490,19 @@ func (r *restore) probeSaved() job {
 			return nil, ctx.Err()
 		}
 		return func() {
-			r.saved, r.probeErr, r.present, r.other = true, err, present, nil
+			r.saved, r.probeErr, r.mine, r.other = true, err, present, nil
 			r.suggest()
+		}, nil
+	}
+}
+
+// backHere replaces the names that were suggested for another server.
+func (r *restore) backHere() job {
+	return func(context.Context) (func(), error) {
+		return func() {
+			if r.named && !r.elsewhere() {
+				r.suggest()
+			}
 		}, nil
 	}
 }
@@ -489,7 +514,7 @@ func (r *restore) probeOther() job {
 	return func(ctx context.Context) (func(), error) {
 		present, err := r.probe(ctx, func(string) (dbdump.Conn, error) { return conn, nil }, sources)
 		return func() {
-			r.present, r.other = present, &conn
+			r.theirs, r.other = present, &conn
 			r.suggest()
 		}, err
 	}

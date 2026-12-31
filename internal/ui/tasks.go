@@ -19,6 +19,7 @@ type tasks struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	report func(what string) error // logs a panic
+	log    func(warning string)
 	turn   chan struct{}
 	work   sync.WaitGroup
 
@@ -47,7 +48,7 @@ type doneMsg struct {
 func newTasks(ctx context.Context) *tasks {
 	ctx, cancel := context.WithCancel(ctx)
 	return &tasks{ctx: ctx, cancel: cancel, turn: make(chan struct{}, 1), loads: map[int]context.CancelFunc{},
-		report: func(what string) error { return fmt.Errorf("%s", what) }}
+		report: func(what string) error { return fmt.Errorf("%s", what) }, log: func(string) {}}
 }
 
 func (t *tasks) run(ctx context.Context, f func(context.Context) error) (err error) {
@@ -144,6 +145,7 @@ func (t *tasks) step(s engine.Step) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if s.Phase == "warning" {
+		t.log(s.Item)
 		if t.warned++; len(t.warnings) < shownWarnings {
 			t.warnings = append(t.warnings, s.Item)
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/crypt"
 	"github.com/DevWizardHQ/snapback/internal/dbdump"
 	"github.com/DevWizardHQ/snapback/internal/manifest"
+	"github.com/DevWizardHQ/snapback/internal/runner"
 	"github.com/DevWizardHQ/snapback/internal/storage"
 	"github.com/DevWizardHQ/snapback/internal/v1"
 )
@@ -151,7 +152,7 @@ func (e *Engine) restore(ctx context.Context, c config.Config, sec config.Secret
 		}
 		if d.Err != nil {
 			d.Err = e.safe(d.Err)
-			failed = append(failed, fmt.Errorf("%s: %w", t.As, d.Err))
+			failed = append(failed, fmt.Errorf("%s: %w", runner.Clean(t.As), d.Err))
 		}
 		res.Databases = append(res.Databases, d)
 	}
@@ -376,14 +377,14 @@ func (e *Engine) checkTarget(ctx context.Context, t *target) error {
 	}
 	if exists {
 		if !t.Overwrite {
-			return fmt.Errorf("%s: %w", t.As, ErrExists)
+			return fmt.Errorf("%s: %w", runner.Clean(t.As), ErrExists)
 		}
 		usable, err := t.driver.List(ctx)
 		if err != nil {
 			return err
 		}
 		if !slices.Contains(usable, t.As) {
-			return fmt.Errorf("%s belongs to the database server and cannot be replaced", t.As)
+			return fmt.Errorf("%s belongs to the database server and cannot be replaced", runner.Clean(t.As))
 		}
 	}
 	ok, err := t.driver.CanCreate(ctx, t.As)
@@ -417,7 +418,7 @@ func (e *Engine) roles(ctx context.Context, targets []*target, create bool) erro
 	var all []string
 	for _, t := range targets {
 		if t.meta.Type != "" && family(t.meta.Type) != family(t.kind) {
-			return fmt.Errorf("%s is a %s backup and cannot be loaded into %s", t.Database, t.meta.Type, t.kind)
+			return fmt.Errorf("%s is a %s backup and cannot be loaded into %s", runner.Clean(t.Database), t.meta.Type, t.kind)
 		}
 		roles, err := t.driver.MissingRoles(ctx, t.meta)
 		if err != nil {

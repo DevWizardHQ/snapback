@@ -174,3 +174,21 @@ func TestTwoKeysStartOneBackup(t *testing.T) {
 		t.Errorf("%d dumps", n)
 	}
 }
+
+func TestEveryWarningIsLogged(t *testing.T) {
+	u := newUI(t, testkit.New(t), func(e *env) screen {
+		must(t, e.m.Eng.Paths.Ensure())
+		return newRun(e, "shop › Backup", "", func(context.Context) (outcome, error) {
+			for i := range 25 {
+				e.tasks.step(engine.Step{Phase: "warning", Item: fmt.Sprintf("file %d changed", i)})
+			}
+			return outcome{Lines: []string{warn("done")}}, nil
+		})
+	})
+	u.wait("! done", "file 0 changed").press("end").wait("file 19 changed", "and 5 more, see the log").never("file 20 changed")
+	lines, err := u.m.Log.Tail(100)
+	must(t, err)
+	if n := strings.Count(strings.Join(lines, "\n"), "Warning: file "); n != 25 {
+		t.Errorf("%d warnings are in the log:\n%s", n, strings.Join(lines, "\n"))
+	}
+}

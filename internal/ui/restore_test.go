@@ -274,3 +274,12 @@ func TestStopRestoreRollsBack(t *testing.T) {
 func TestRestoreNothingThere(t *testing.T) {
 	shopUI(t).press("r").wait("No backups yet", "f From a file")
 }
+
+func TestRestoreForgetsOtherServer(t *testing.T) {
+	u := restoreUI(t)
+	toHow(u).press("end", "enter").wait("What kind of database server?").press("enter").wait("Host").press("enter", "enter")
+	delete(u.w.DB.Data, "shop")
+	u.typeText("admin").press("enter", "enter").wait("How?").never("Replace the present databases")
+	u.press("esc").wait("Host").press("esc").wait("What kind").press("esc").wait("How?", "On another database server", "Replace the present databases")
+	u.wait("Into mysql at localhost")
+}

@@ -3,6 +3,7 @@ package manage
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -112,5 +113,18 @@ func TestPlainEditKeepsSince(t *testing.T) {
 	must(t, m.SaveJob(context.Background(), "shop", JobChange{Job: j}, false))
 	if c, _ := w.Settings(); !c.Jobs["shop"].Since.Equal(noon) {
 		t.Errorf("got %v", c.Jobs["shop"].Since)
+	}
+}
+
+func TestImportedJobIsNotOverdue(t *testing.T) {
+	w, m := enabledAt(t, noon.AddDate(0, 0, -60))
+	file := filepath.Join(w.Home, "settings.toml")
+	must(t, m.Export(file, ""))
+	b, err := m.ReadExport(file, "")
+	must(t, err)
+	m.Eng.Now = func() time.Time { return noon }
+	must(t, m.Load(context.Background(), b))
+	if s := overview(t, m); s.Overdue {
+		t.Errorf("got %+v", s)
 	}
 }

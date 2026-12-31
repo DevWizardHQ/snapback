@@ -484,3 +484,12 @@ func TestCancelDuringDropRollsBack(t *testing.T) {
 		t.Errorf("got %v, %+v, %v", err, r, x.db.data)
 	}
 }
+
+func TestErrorHasNoForeignLines(t *testing.T) {
+	x, _ := seeded(t)
+	x.db.data["a\n✓ complete"] = "old"
+	_, err := x.Restore(ctx, x.request(DBTarget{Database: "shop", As: "a\n✓ complete"}))
+	if !errors.Is(err, ErrExists) || strings.Contains(err.Error(), "\n") {
+		t.Errorf("got %v", err)
+	}
+}

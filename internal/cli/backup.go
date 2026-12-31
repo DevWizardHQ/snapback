@@ -16,6 +16,7 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/manifest"
 	"github.com/DevWizardHQ/snapback/internal/retention"
+	"github.com/DevWizardHQ/snapback/internal/runner"
 	"github.com/DevWizardHQ/snapback/internal/storage"
 )
 
@@ -208,7 +209,7 @@ func (a *app) printList(all []listed) {
 		if i > 0 {
 			fmt.Fprintln(a.out)
 		}
-		fmt.Fprintln(a.out, strings.TrimPrefix(l.Server+" / "+l.Job, " / "))
+		fmt.Fprintln(a.out, runner.Clean(strings.TrimPrefix(l.Server+" / "+l.Job, " / ")))
 		w := tabwriter.NewWriter(a.out, 2, 0, 2, ' ', 0)
 		for _, b := range l.Backups {
 			status := b.Result
@@ -218,13 +219,13 @@ func (a *app) printList(all []listed) {
 			if b.Pinned {
 				status += ", pinned"
 			}
-			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", b.ID, timeText(b.Started), engine.SizeText(b.Size), status)
+			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", runner.Clean(b.ID), timeText(b.Started), engine.SizeText(b.Size), runner.Clean(status))
 		}
 		for _, o := range l.Incomplete {
-			fmt.Fprintf(w, "  %s\t%s\t%s\tincomplete upload\n", o.Name, timeText(o.ModTime), engine.SizeText(o.Size))
+			fmt.Fprintf(w, "  %s\t%s\t%s\tincomplete upload\n", runner.Clean(o.Name), timeText(o.ModTime), engine.SizeText(o.Size))
 		}
 		for _, o := range l.V1 {
-			fmt.Fprintf(w, "  %s\t%s\t%s\tv1\n", o.Name, timeText(o.ModTime), engine.SizeText(o.Size))
+			fmt.Fprintf(w, "  %s\t%s\t%s\tv1\n", runner.Clean(o.Name), timeText(o.ModTime), engine.SizeText(o.Size))
 		}
 		_ = w.Flush()
 		if len(l.Backups)+len(l.Incomplete)+len(l.V1) == 0 {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -103,6 +104,12 @@ func (m *Manager) ReadExport(file, password string) (*Bundle, error) {
 func (m *Manager) Load(ctx context.Context, b *Bundle) error {
 	err := m.Eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
 		*c = b.Config
+		for name, j := range c.Jobs {
+			if j.Enabled {
+				j.Since = m.Eng.Now().UTC().Truncate(time.Second)
+				c.Jobs[name] = j
+			}
+		}
 		if b.Secrets != nil {
 			s.Replace(*b.Secrets)
 		}

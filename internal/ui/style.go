@@ -3,10 +3,11 @@ package ui
 import (
 	"strings"
 	"time"
-	"unicode"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/DevWizardHQ/snapback/internal/runner"
 )
 
 func fg(c string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(c)) }
@@ -25,15 +26,7 @@ func bad(s string) string  { return red.Render("✗ " + s) }
 func warn(s string) string { return yellow.Render("! " + s) }
 func off(s string) string  { return faint.Render("– " + s) }
 
-// clean makes text from outside harmless: it cannot move the cursor or start a new line.
-func clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || r >= '\u202a' && r <= '\u202e' || r >= '\u2066' && r <= '\u2069' || r == unicode.ReplacementChar {
-			return '·'
-		}
-		return r
-	}, s)
-}
+func clean(s string) string { return runner.Clean(s) }
 
 // cleanLines is clean for text that may have several lines.
 func cleanLines(s string) string {

@@ -118,7 +118,7 @@ type root struct {
 func newRoot(ctx context.Context, m *manage.Manager) *root {
 	r := &root{env: &env{m: m, tasks: newTasks(ctx), now: m.Eng.Now, kept: map[string]kept{}}}
 	m.Eng.Progress = r.env.tasks.step
-	r.env.tasks.report = r.defect
+	r.env.tasks.report, r.env.tasks.log = r.defect, r.env.logWarning
 	r.stack = firstScreens(r.env, true)
 	return r
 }
@@ -238,6 +238,10 @@ func (r *root) acted(msg actedMsg) tea.Cmd {
 		return cmd
 	}
 	return tea.Sequence(cmd, tell(text))
+}
+
+func (u *env) logWarning(w string) {
+	u.m.Log.Write("Warning: " + clean(u.m.Eng.Redactor.String(w)))
 }
 
 // text is an error as people may see it.

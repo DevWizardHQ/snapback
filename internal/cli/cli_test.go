@@ -21,6 +21,7 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/paths"
+	"github.com/DevWizardHQ/snapback/internal/storage"
 	"github.com/DevWizardHQ/snapback/internal/testkit"
 )
 
@@ -744,5 +745,15 @@ func TestNoArgumentsOpensUI(t *testing.T) {
 	t.Setenv("TERM", "dumb")
 	if r := w.do(nil); r.code != 0 || opened != 1 || !strings.Contains(r.out, "Usage") {
 		t.Errorf("dumb terminal: opened %d, %+v", opened, r)
+	}
+}
+
+func TestListCleansServerNames(t *testing.T) {
+	var out bytes.Buffer
+	a := &app{out: &out}
+	a.printList([]listed{{Server: "web\x1b[2J", Job: "shop", Backups: []listedBackup{{Broken: "bad\x1b[2J"}},
+		Incomplete: []storage.Object{{Name: "half\x1b[2J"}}, V1: []storage.Object{{Name: "old\x1b[2J"}}}})
+	if got := out.String(); strings.Contains(got, "\x1b") || strings.Count(got, "·[2J") != 4 {
+		t.Errorf("got %q", got)
 	}
 }
