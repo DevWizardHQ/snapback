@@ -71,7 +71,7 @@ func (p *Pruner) Plan(rules config.Retention) (retention.Plan, error) {
 }
 
 func (e *Engine) Prune(ctx context.Context, job string, plan retention.Plan) (int, error) {
-	unlock, err := state.Lock(ctx, e.Paths, func() { e.step("check", "waiting for another run to finish") })
+	unlock, err := state.Lock(ctx, e.Paths, func() { e.step("check", Waiting) })
 	if err != nil {
 		return 0, err
 	}
@@ -135,7 +135,7 @@ func (e *Engine) pruneSaved(ctx context.Context, c config.Config, sec config.Sec
 }
 
 func (e *Engine) Pin(ctx context.Context, job, id string, on bool) error {
-	unlock, err := state.Lock(ctx, e.Paths, func() { e.step("check", "waiting for another run to finish") })
+	unlock, err := state.Lock(ctx, e.Paths, func() { e.step("check", Waiting) })
 	if err != nil {
 		return err
 	}

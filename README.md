@@ -361,6 +361,9 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `snapback schedule apply` | Write the cron entries again. |
 | `snapback logs` | Show the newest log lines; `--lines 200` for more. |
 | `snapback version` | Print the version. |
+| `snapback update` | Show what is new, ask, and install it. `--check` only shows it. See [Update and rollback](#update-and-rollback). |
+| `snapback rollback` | Go back to the version from before the last update. |
+| `snapback uninstall` | Remove the program and its schedule. `--delete-settings` also deletes settings, passwords, logs and local safety copies. Backups in storage always stay. |
 
 </details>
 

@@ -42,7 +42,7 @@ func (e *Engine) Download(ctx context.Context, l Location, id, dir string) (stri
 }
 
 func (e *Engine) lockedWork(ctx context.Context, p place) (string, func(), error) {
-	unlock, err := state.Lock(ctx, e.Paths, func() { e.step("check", "waiting for another run to finish") })
+	unlock, err := state.Lock(ctx, e.Paths, func() { e.step("check", Waiting) })
 	if err != nil {
 		return "", nil, err
 	}

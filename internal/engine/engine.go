@@ -18,6 +18,9 @@ import (
 // Version is set by release builds.
 var Version = "2.0.0-dev"
 
+// Waiting is the item of a step that lasts until another run has ended.
+const Waiting = "waiting for another run to finish"
+
 type Engine struct {
 	Paths       paths.Paths
 	Store       *config.Store

@@ -238,8 +238,6 @@ func clock(d time.Duration) string {
 	return fmt.Sprintf("%02d:%02d", n/60, n%60)
 }
 
-const waiting = "waiting for another run to finish"
-
 // stepLines puts neighbouring steps of one phase on one line.
 func stepLines(steps []engine.Step, running bool, width int) []string {
 	var out []string
@@ -247,7 +245,7 @@ func stepLines(steps []engine.Step, running bool, width int) []string {
 		last := i
 		var items []string
 		for ; last < len(steps) && steps[last].Phase == steps[i].Phase; last++ {
-			if item := clean(steps[last].Item); item != "" && (item != waiting || last == len(steps)-1) {
+			if item := clean(steps[last].Item); item != "" && (item != engine.Waiting || last == len(steps)-1) {
 				items = append(items, item)
 			}
 		}

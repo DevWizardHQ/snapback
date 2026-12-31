@@ -28,14 +28,7 @@ func off(s string) string  { return faint.Render("– " + s) }
 
 func clean(s string) string { return runner.Clean(s) }
 
-// cleanLines is clean for text that may have several lines.
-func cleanLines(s string) string {
-	lines := strings.Split(s, "\n")
-	for i := range lines {
-		lines[i] = clean(lines[i])
-	}
-	return strings.Join(lines, "\n")
-}
+func cleanLines(s string) string { return runner.CleanLines(s) }
 
 func cut(s string, width int) string { return ansi.Truncate(s, max(width, 0), "…") }
 

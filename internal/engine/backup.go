@@ -41,7 +41,7 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 	if err := e.runnable(job, o); err != nil {
 		return manifest.Manifest{}, err
 	}
-	unlock, err := state.Lock(ctx, e.Paths, func() { e.step("check", "waiting for another run to finish") })
+	unlock, err := state.Lock(ctx, e.Paths, func() { e.step("check", Waiting) })
 	if err != nil {
 		return manifest.Manifest{}, err
 	}

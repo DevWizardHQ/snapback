@@ -28,6 +28,7 @@ const (
 
 var (
 	newEngine    = engine.New
+	newManager   = manage.New
 	openUI       = ui.Run
 	errCancelled = errors.New("cancelled, nothing was changed")
 	errReported  = errors.New("")
@@ -61,7 +62,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		fmt.Fprintln(errOut, "Error:", err)
 		return exitFailed
 	}
-	m, err := manage.New(eng)
+	m, err := newManager(eng)
 	if err != nil {
 		fmt.Fprintln(errOut, "Error:", err)
 		return exitFailed
@@ -109,7 +110,8 @@ func (a *app) root() *cobra.Command {
 	}
 	root.CompletionOptions.HiddenDefaultCmd = true
 	root.AddCommand(a.backupCmd(), a.listCmd(), a.downloadCmd(), a.verifyCmd(), a.pinCmd(true), a.pinCmd(false), a.pruneCmd(), a.restoreCmd(),
-		a.jobCmd(), a.destinationCmd(), a.notifyCmd(), a.testCmd(), a.serverCmd(), a.configCmd(), a.importV1Cmd(), a.scheduleCmd(), a.logsCmd(), a.versionCmd(), a.selfCheckCmd())
+		a.jobCmd(), a.destinationCmd(), a.notifyCmd(), a.testCmd(), a.serverCmd(), a.configCmd(), a.importV1Cmd(), a.scheduleCmd(), a.logsCmd(), a.versionCmd(),
+		a.updateCmd(), a.rollbackCmd(), a.uninstallCmd(), a.selfCheckCmd())
 	root.AddCommand(a.v1Commands()...)
 	return root
 }

@@ -17,12 +17,15 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/schedule"
 	"github.com/DevWizardHQ/snapback/internal/storage"
+	"github.com/DevWizardHQ/snapback/internal/update"
 )
 
 type Manager struct {
-	Eng    *engine.Engine
-	Log    *Log
-	Binary string // for the cron line
+	Eng     *engine.Engine
+	Log     *Log
+	Updates *update.Client
+	Binary  string // for the cron line
+	Self    string // the file this program runs from
 }
 
 func New(eng *engine.Engine) (*Manager, error) {
@@ -30,7 +33,11 @@ func New(eng *engine.Engine) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{Eng: eng, Binary: binary, Log: &Log{path: filepath.Join(eng.Paths.LogDir, "snapback.log"), limit: 10 << 20}}, nil
+	self, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		return nil, err
+	}
+	return &Manager{Eng: eng, Binary: binary, Self: self, Updates: update.New(), Log: &Log{path: filepath.Join(eng.Paths.LogDir, "snapback.log"), limit: 10 << 20}}, nil
 }
 
 func (m *Manager) Settings() (config.Config, config.Secrets, []string, error) {
