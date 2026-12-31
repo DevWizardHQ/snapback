@@ -30,6 +30,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # Published programs are built from scratch, so no cache can change them.
+          cache: false
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"
