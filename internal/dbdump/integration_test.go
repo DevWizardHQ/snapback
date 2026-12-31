@@ -48,6 +48,7 @@ func roundTrip(t *testing.T, d Driver, from, to string, fingerprint func(db stri
 	noErr(t, d.Dump(ctx, from, &dump))
 	noErr(t, d.Create(ctx, to, meta))
 	noErr(t, d.Load(ctx, to, &dump))
+	noErr(t, d.Settings(ctx, to, meta))
 	want, got := fingerprint(from), fingerprint(to)
 	if want == "" || got != want {
 		t.Errorf("restored data differs\nwant %s\ngot  %s", want, got)
@@ -88,7 +89,7 @@ CREATE TABLE log (n INT);
 DELIMITER //
 CREATE TRIGGER item_ai AFTER INSERT ON item FOR EACH ROW BEGIN INSERT INTO log VALUES (NEW.id); END//
 CREATE PROCEDURE two() BEGIN SELECT 2; END//
-CREATE EVENT later ON SCHEDULE EVERY 1 DAY DO BEGIN DELETE FROM log; END//
+CREATE EVENT later ON SCHEDULE EVERY 1 DAY STARTS '2099-01-01 00:00:00' DO BEGIN DELETE FROM log; END//
 DELIMITER ;
 INSERT INTO item (name) VALUES ('after trigger');
 `)))
@@ -176,9 +177,14 @@ CREATE VIEW names AS SELECT name FROM item;
 CREATE FUNCTION two() RETURNS int LANGUAGE sql AS 'SELECT 2';
 GRANT SELECT ON item TO snapback_test_reader;
 `)))
+	exec1(pgMaintenance, "ALTER DATABASE "+pgIdent(srcDB)+` SET search_path TO "$user", extra, public;`)
+	exec1(pgMaintenance, "ALTER DATABASE "+pgIdent(srcDB)+` SET default_transaction_read_only = on;`)
+	exec1(pgMaintenance, "ALTER DATABASE "+pgIdent(srcDB)+` SET app.motto = E'it''s\ttwo\nlines';`)
+	exec1(pgMaintenance, "ALTER ROLE snapback_test_reader IN DATABASE "+pgIdent(srcDB)+` SET work_mem = '8MB';`)
 	fingerprint := func(db string) string {
 		var out []string
 		for _, q := range []string{
+			"SELECT setrole::regrole, encode(convert_to(c, 'UTF8'), 'hex') FROM pg_db_role_setting, unnest(setconfig) c WHERE setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database()) ORDER BY 1, 2;",
 			"SELECT id, encode(convert_to(name, 'UTF8'), 'hex'), encode(data, 'hex') FROM item ORDER BY id;",
 			"SELECT last_value FROM item_id_seq;", "SELECT count(*) FROM names;", "SELECT two();",
 			"SELECT tableowner FROM pg_tables WHERE tablename = 'item';",

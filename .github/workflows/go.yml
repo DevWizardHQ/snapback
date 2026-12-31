@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 env:
-  RCLONE_VERSION: v1.76.1
+  TOOLS_RCLONE: v1.76.1
 
 jobs:
   unit:
@@ -97,10 +97,10 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/rclone.deb
-          key: rclone-${{ runner.arch }}-${{ env.RCLONE_VERSION }}
+          key: rclone-${{ runner.arch }}-${{ env.TOOLS_RCLONE }}
       - name: Download rclone
         if: steps.rclone.outputs.cache-hit != 'true'
-        run: curl -fsSL "https://downloads.rclone.org/$RCLONE_VERSION/rclone-$RCLONE_VERSION-linux-amd64.deb" -o ~/rclone.deb
+        run: curl -fsSL "https://downloads.rclone.org/$TOOLS_RCLONE/rclone-$TOOLS_RCLONE-linux-amd64.deb" -o ~/rclone.deb
       - name: Install tools
         run: |
           if [ "${{ matrix.db }}" = postgres ]; then

@@ -1,6 +1,7 @@
 package dbdump
 
 import (
+	"errors"
 	"io"
 	"reflect"
 	"strings"
@@ -55,7 +56,10 @@ func TestPostgresIdentifierQuoting(t *testing.T) {
 	f := &fake{}
 	noErr(t, driver(t, pgConn(), f).Create(ctx, `a"b`, archive.DBMeta{Charset: "UTF8", Collation: "C'x", Ctype: "C", Owner: "o\"w",
 		Grants: []string{"CONNECT\t\tf", "CREATE\tjoe\tt"}}))
-	got := f.last().stdin
+	got := ""
+	for _, c := range f.calls {
+		got += c.stdin
+	}
 	for _, want := range []string{`CREATE DATABASE "a""b" TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C''x' LC_CTYPE 'C';`,
 		`ALTER DATABASE "a""b" OWNER TO "o""w";`, `REVOKE ALL ON DATABASE "a""b" FROM PUBLIC;`,
 		`GRANT CONNECT ON DATABASE "a""b" TO PUBLIC;`, `GRANT CREATE ON DATABASE "a""b" TO "joe" WITH GRANT OPTION;`} {
@@ -103,5 +107,21 @@ func TestPostgresMissingRoles(t *testing.T) {
 	got, err := driver(t, pgConn(), f).MissingRoles(ctx, archive.DBMeta{Owner: "bob", Roles: []string{"admin", "joe", "bob"}})
 	if err != nil || !reflect.DeepEqual(got, []string{"joe"}) {
 		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+func TestPostgresRemovesHalfMadeDatabase(t *testing.T) {
+	f := &fake{reply: func(c call, out io.Writer) error {
+		if strings.Contains(c.stdin, "OWNER TO") {
+			return errors.New("must be member of role")
+		}
+		if strings.Contains(c.stdin, "server_version_num") {
+			_, _ = io.WriteString(out, "160000\n")
+		}
+		return nil
+	}}
+	err := driver(t, pgConn(), f).Create(ctx, "shop", archive.DBMeta{Owner: "joe"})
+	if err == nil || !strings.Contains(err.Error(), "must be member") || !strings.Contains(f.last().stdin, `DROP DATABASE IF EXISTS "shop"`) {
+		t.Errorf("got %v, last %q", err, f.last().stdin)
 	}
 }

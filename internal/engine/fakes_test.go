@@ -220,6 +220,9 @@ func (d *memDB) run(ctx context.Context, op, db string) error {
 	return d.fail[op+" "+db]
 }
 
+func (d *memDB) Settings(ctx context.Context, db string, _ archive.DBMeta) error {
+	return d.run(ctx, "settings", db)
+}
 func (d *memDB) Tools() error                   { return d.fail["tools"] }
 func (d *memDB) Ping(ctx context.Context) error { return errors.Join(ctx.Err(), d.fail["ping"]) }
 func (d *memDB) List(context.Context) ([]string, error) {

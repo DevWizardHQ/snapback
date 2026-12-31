@@ -600,7 +600,7 @@ func peakMB(c *exec.Cmd) int64 {
 
 // The limit covers rclone too, whose memory counts as Snapback's here.
 func TestMemoryStaysLow(t *testing.T) {
-	const fileMB, limitMB = 400, 200
+	const fileMB, limitMB = 400, 120
 	m := newMachine(t)
 	dir := t.TempDir()
 	f, err := os.Create(filepath.Join(dir, "big"))

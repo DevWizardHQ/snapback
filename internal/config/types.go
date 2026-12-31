@@ -1,6 +1,8 @@
 // Package config holds the settings and secrets files.
 package config
 
+import "slices"
+
 type Config struct {
 	Version      int                    `toml:"version"`
 	WorkDir      string                 `toml:"work_dir,omitempty"`
@@ -90,6 +92,36 @@ type Secrets struct {
 type S3Keys struct {
 	AccessKeyID     string `toml:"access_key_id"`
 	SecretAccessKey string `toml:"secret_access_key"`
+}
+
+// AddPassword makes password the current one of a job. The earlier ones stay, because older backups need them.
+func (s *Secrets) AddPassword(job string, password string) {
+	s.keepPasswords(job, []string{password}, s.Passwords[job])
+}
+
+func (s *Secrets) keepPasswords(job string, first, then []string) {
+	all := slices.Clone(first)
+	for _, p := range then {
+		if !slices.Contains(all, p) {
+			all = append(all, p)
+		}
+	}
+	if s.Passwords == nil {
+		s.Passwords = map[string][]string{}
+	}
+	s.Passwords[job] = all
+}
+
+// Replace takes over the secrets of another file, but keeps what backups on this server still need.
+func (s *Secrets) Replace(with Secrets) {
+	old := *s
+	*s = with
+	for job, passwords := range old.Passwords {
+		s.keepPasswords(job, with.Passwords[job], passwords)
+	}
+	if old.SafetyKey != "" {
+		s.SafetyKey = old.SafetyKey
+	}
 }
 
 func (s Secrets) All() []string {

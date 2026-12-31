@@ -162,6 +162,7 @@ type change struct {
 	job        config.Job
 	dbPassword map[string]string
 	password   string
+	saved      bool // the person brought the password or key themselves
 	prove      func(ctx context.Context) (bool, error)
 }
 
@@ -212,7 +213,7 @@ func (a *app) saveJob(ctx context.Context, name string, ch change, isNew bool) e
 	}
 	if ch.prove != nil && isNew {
 		ch.job.Enabled = false
-	} else {
+	} else if ch.prove != nil || ch.saved {
 		ch.job.Encryption.Saved = true
 	}
 	write := func() error {
@@ -228,9 +229,8 @@ func (a *app) saveJob(ctx context.Context, name string, ch change, isNew bool) e
 					delete(s.Databases, key)
 				}
 			}
-			if ch.password != "" && (len(s.Passwords[name]) == 0 || s.Passwords[name][0] != ch.password) {
-				others := slices.DeleteFunc(s.Passwords[name], func(p string) bool { return p == ch.password })
-				put(&s.Passwords, map[string][]string{name: append([]string{ch.password}, others...)})
+			if ch.password != "" {
+				s.AddPassword(name, ch.password)
 			}
 			return nil
 		})
@@ -422,12 +422,14 @@ func (a *app) encryption(ctx context.Context, f *jobFlags, ch *change, isNew boo
 	if mode == "key" && (f.backupPassword.given() || f.newPassword) {
 		return usage("a job with a key has no backup password")
 	}
-	wantsNew := isNew || mode != e.Mode || f.publicKey != "" || f.backupPassword.given() || f.newPassword
+	wantsNew := isNew || mode != e.Mode || f.publicKey != "" || f.backupPassword.given() || f.newPassword ||
+		f.changed("encryption") && !e.Saved
 	if !wantsNew {
 		return nil
 	}
 	*e = config.Encryption{Mode: mode, Recipient: f.publicKey}
 	if f.publicKey != "" {
+		ch.saved = true
 		return crypt.ValidRecipient(f.publicKey)
 	}
 	if f.backupPassword.given() {
@@ -435,7 +437,7 @@ func (a *app) encryption(ctx context.Context, f *jobFlags, ch *change, isNew boo
 		if err == nil && text == "" {
 			err = errors.New("the backup password is empty")
 		}
-		ch.password = text
+		ch.password, ch.saved = text, true
 		return err
 	}
 	if !a.tty {

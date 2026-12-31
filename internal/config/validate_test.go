@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDefaultRetention(t *testing.T) {
@@ -68,5 +69,34 @@ func TestValidate(t *testing.T) {
 				t.Errorf("got %v, want text %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestParseSchedule(t *testing.T) {
+	sunday := time.Date(2026, 6, 7, 0, 0, 0, 0, time.UTC)
+	for spec, want := range map[string]string{
+		"0 4 * * 7": "2026-06-07 04:00", "0 4 * * 5-7": "2026-06-07 04:00", "0 4 * * 1,7": "2026-06-07 04:00",
+		"0 4 * * 1-7/3": "2026-06-07 04:00", "0 4 * * sun": "2026-06-07 04:00", "*/15 2-4 1 jan *": "2027-01-01 02:00",
+	} {
+		s, err := ParseSchedule(spec)
+		if err != nil {
+			t.Errorf("%s: %v", spec, err)
+			continue
+		}
+		if got := s.Next(sunday).Format("2006-01-02 15:04"); got != want {
+			t.Errorf("%s: got %s, want %s", spec, got, want)
+		}
+	}
+	for _, spec := range []string{"0 2 ? * *", "5/15 * * * *", "0 4 * * 8", "0 4 * * 6-8", "0 7 * * 1#2", "@daily", "0 2 * *", "0 2 */0 * *", "0 2 * * 7-5"} {
+		if _, err := ParseSchedule(spec); err == nil {
+			t.Errorf("accepted %q, which cron may refuse", spec)
+		}
+	}
+}
+
+func TestRefusesDatabaseTwice(t *testing.T) {
+	s := Source{Name: "db", Type: "mysql", Databases: []string{"a", "b", "a"}}
+	if err := s.validate(); err == nil {
+		t.Error("accepted the same database twice")
 	}
 }

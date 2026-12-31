@@ -66,7 +66,7 @@ func openArchive(r io.Reader, o crypt.Opener) (*tar.Reader, io.Reader, func(), e
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	zr, err := zstd.NewReader(plain, zstd.WithDecoderMaxWindow(maxWindow))
+	zr, err := zstd.NewReader(plain, zstd.WithDecoderMaxWindow(maxWindow), zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
 	if err != nil {
 		return nil, nil, nil, damaged(err)
 	}

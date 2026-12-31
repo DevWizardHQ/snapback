@@ -14,7 +14,7 @@ func TestPasswordMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for password, cost := range map[string]string{made: "14", "my own password": "17"} {
+	for password, cost := range map[string]string{made: "12", "my own password": "17"} {
 		l, err := PasswordLocker(password)
 		if err != nil {
 			t.Fatal(err)

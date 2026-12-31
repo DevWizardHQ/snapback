@@ -232,7 +232,7 @@ func (a *app) tryRestore(ctx context.Context, f *restoreFlags) (engine.RestoreRe
 		var admin *engine.NeedAdminError
 		var roles *engine.MissingRolesError
 		switch {
-		case errors.Is(err, engine.ErrNeedKey):
+		case errors.Is(err, engine.ErrNeedKey), errors.Is(err, crypt.ErrWrongKey) && f.req.Opener == nil:
 			if !a.tty {
 				return res, usage("%v; use --password-file or --key-file", err)
 			}

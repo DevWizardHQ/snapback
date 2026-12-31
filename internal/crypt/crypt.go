@@ -37,7 +37,7 @@ var generated = regexp.MustCompile(`^[a-zA-Z2-9]{6}(-[a-zA-Z2-9]{6}){3}$`)
 
 // Unlocking takes 2^cost KB of memory. Generated passwords are too long to guess, so they need no slow start.
 const (
-	generatedCost = 14
+	generatedCost = 12
 	chosenCost    = 17
 	highestCost   = 18
 )

@@ -122,7 +122,7 @@ Unencrypted backups are not offered. **[call]**
 ## Memory
 
 Added by the owner during stage 1: Snapback must use little memory and never leak it. Data is streamed, never held
-whole. CI fails when backing up or restoring a 400 MB file takes more than 200 MB, rclone included, or when repeated
+whole. CI fails when backing up or restoring a 400 MB file takes more than 120 MB, rclone included, or when repeated
 runs leave goroutines behind. The terminal UI, which stays open for long, is held to the same rule.
 
 ## Backup

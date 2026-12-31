@@ -241,3 +241,5 @@ func (m *mysql) Load(ctx context.Context, db string, r io.Reader) error {
 	}
 	return m.exec(ctx, "client", br, nil, "--binary-mode", "--database="+db)
 }
+
+func (m *mysql) Settings(context.Context, string, archive.DBMeta) error { return nil }

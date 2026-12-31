@@ -3,6 +3,7 @@ package dbdump
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -164,7 +165,54 @@ func (p *postgres) Inspect(ctx context.Context, db string) (archive.DBMeta, erro
 		UNION SELECT nspowner FROM pg_namespace WHERE oid >= 16384
 		UNION SELECT proowner FROM pg_proc WHERE oid >= 16384
 		UNION SELECT datdba FROM pg_database WHERE datname = current_database()) ORDER BY 1;`)
+	if err != nil {
+		return m, err
+	}
+	m.Settings, err = p.settings(ctx, db)
 	return m, err
+}
+
+// settings reads names and values as hex, because a value may hold tabs and new lines.
+func (p *postgres) settings(ctx context.Context, db string) ([][3]string, error) {
+	rows, err := p.query(ctx, pgMaintenance, `SELECT encode(convert_to(COALESCE(r.rolname, ''), 'UTF8'), 'hex'), encode(convert_to(c, 'UTF8'), 'hex')
+		FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase LEFT JOIN pg_roles r ON r.oid = s.setrole
+		CROSS JOIN LATERAL unnest(s.setconfig) c WHERE d.datname = `+pgText(db)+" ORDER BY 1, 2;")
+	if err != nil {
+		return nil, err
+	}
+	var out [][3]string
+	for _, row := range rows {
+		role, setting, _ := strings.Cut(row, "\t")
+		r, rerr := hex.DecodeString(role)
+		s, serr := hex.DecodeString(setting)
+		name, value, ok := strings.Cut(string(s), "=")
+		if rerr != nil || serr != nil || !ok {
+			return nil, errors.New("unexpected answer from psql")
+		}
+		out = append(out, [3]string{string(r), name, value})
+	}
+	return out, nil
+}
+
+// Settings goes through set_config, which takes lists such as search_path in the form they are stored.
+func (p *postgres) Settings(ctx context.Context, db string, m archive.DBMeta) error {
+	var failed []error
+	for _, s := range m.Settings {
+		parts := strings.Split(s[1], ".")
+		for i := range parts {
+			parts[i] = pgIdent(parts[i])
+		}
+		target := "DATABASE " + pgIdent(db)
+		if s[0] != "" {
+			target = "ROLE " + pgIdent(s[0]) + " IN " + target
+		}
+		sql := "BEGIN;\nSELECT set_config(" + pgText(s[1]) + ", " + pgText(s[2]) + ", true);\nALTER " + target + " SET " +
+			strings.Join(parts, ".") + " FROM CURRENT;\nCOMMIT;"
+		if _, err := p.query(ctx, pgMaintenance, sql); err != nil {
+			failed = append(failed, fmt.Errorf("setting %s: %w", s[1], err))
+		}
+	}
+	return errors.Join(failed...)
 }
 
 func (p *postgres) Dump(ctx context.Context, db string, w io.Writer) error {
@@ -206,14 +254,13 @@ func (p *postgres) CreateRoles(ctx context.Context, roles []string) error {
 
 func (p *postgres) Create(ctx context.Context, db string, m archive.DBMeta) error {
 	name := pgIdent(db)
-	var sql strings.Builder
-	sql.WriteString("CREATE DATABASE " + name + " TEMPLATE template0")
+	create := "CREATE DATABASE " + name + " TEMPLATE template0"
 	for _, part := range [][2]string{{" ENCODING ", m.Charset}, {" LC_COLLATE ", m.Collation}, {" LC_CTYPE ", m.Ctype}} {
 		if part[1] != "" {
-			sql.WriteString(part[0] + pgText(part[1]))
+			create += part[0] + pgText(part[1])
 		}
 	}
-	sql.WriteString(";\n")
+	var sql strings.Builder
 	if m.Owner != "" {
 		sql.WriteString("ALTER DATABASE " + name + " OWNER TO " + pgIdent(m.Owner) + ";\n")
 	}
@@ -235,7 +282,16 @@ func (p *postgres) Create(ctx context.Context, db string, m archive.DBMeta) erro
 		}
 		sql.WriteString(";\n")
 	}
+	if _, err := p.query(ctx, pgMaintenance, create+";"); err != nil {
+		return err
+	}
+	if sql.Len() == 0 {
+		return nil
+	}
 	_, err := p.query(ctx, pgMaintenance, sql.String())
+	if err != nil {
+		err = errors.Join(err, p.Drop(context.WithoutCancel(ctx), db))
+	}
 	return err
 }
 

@@ -42,6 +42,8 @@ type DBMeta struct {
 	Owner     string   `json:"owner,omitempty"`
 	Grants    []string `json:"grants,omitempty"`
 	Roles     []string `json:"roles,omitempty"`
+	// Settings holds [role or "", name, value] of ALTER DATABASE … SET, which a dump leaves out.
+	Settings [][3]string `json:"settings,omitempty"`
 }
 
 // FileResult has Err set when something could not be read; the rest is still in the archive.
@@ -87,7 +89,7 @@ func (w *Writer) start(l crypt.Locker, m Meta) error {
 	if w.age, err = l.Wrap(io.MultiWriter(w.file, w.sha, w.md, (*counter)(&w.size))); err != nil {
 		return err
 	}
-	if w.zstd, err = zstd.NewWriter(w.age); err != nil {
+	if w.zstd, err = zstd.NewWriter(w.age, zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(1<<20), zstd.WithLowerEncoderMem(true)); err != nil {
 		return err
 	}
 	w.tar = tar.NewWriter(w.zstd)

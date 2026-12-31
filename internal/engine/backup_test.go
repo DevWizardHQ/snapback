@@ -287,3 +287,19 @@ func TestJobChecks(t *testing.T) {
 		t.Errorf("got %+v", x.TestJob(ctx, "shop"))
 	}
 }
+
+func TestManifestHidesDeepPaths(t *testing.T) {
+	x := newEnv(t)
+	deep := filepath.Join(x.files, "clients/secret-name")
+	must(t, os.MkdirAll(filepath.Dir(deep), 0o755))
+	must(t, os.WriteFile(deep, []byte("x"), 0o000))
+	m, err := x.Backup(ctx, "shop", BackupOptions{})
+	if len(m.Warnings)+len(m.Missing) == 0 {
+		t.Fatalf("an unreadable file was not reported: %v", err)
+	}
+	for name, b := range x.store.objects {
+		if strings.HasSuffix(name, ".json") && strings.Contains(string(b), "secret-name") {
+			t.Errorf("%s shows %s", name, b)
+		}
+	}
+}

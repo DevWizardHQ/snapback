@@ -25,7 +25,7 @@ a completely new server.
 - **Honest results.** A backup that misses one database is marked *partial*, reported as a failure, and never replaces
   a complete one.
 - **Small on your server.** Data is streamed, never loaded whole, so memory use does not grow with the size of a backup:
-  about 60 MB with rclone. A password you choose yourself, instead of a generated one, takes 128 MB for a moment.
+  about 20 MB for Snapback, plus about 60 MB for rclone while it is transferring. A password you choose yourself, instead of a generated one, takes 128 MB for a moment.
 - **Many jobs, many servers, one bucket.** Every server has its own folder, so they never mix.
 - **Secrets stay secret.** Settings are readable by their owner only, and no password appears in a command line, a log or
   a notification.
@@ -326,7 +326,7 @@ Without a terminal Snapback never waits for an answer. It stops with exit code 2
 | Log | `/var/log/snapback/snapback.log` | `~/.snapback/logs/snapback.log` |
 | Safety copies, history | `/var/lib/snapback` | `~/.snapback/state` |
 
-Schedules are kept in the crontab of the user that runs Snapback.
+Schedules are kept in `/etc/cron.d/snapback` for root on Linux, and in the crontab of the user otherwise.
 
 </details>
 

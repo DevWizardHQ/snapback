@@ -378,7 +378,7 @@ func (a *app) configImport(ctx context.Context, file string, password *secretFla
 	err = a.eng.Store.Update(func(c *config.Config, s *config.Secrets) error {
 		*c = in.Config
 		if in.Secrets != nil {
-			*s = *in.Secrets
+			s.Replace(*in.Secrets)
 		}
 		return nil
 	})
@@ -421,8 +421,12 @@ func (a *app) importV1(ctx context.Context, file string, activate bool, password
 	if err != nil && !errors.Is(err, config.ErrNoConfig) {
 		return err
 	}
-	if j, ok := c.Jobs[v1.JobName]; ok && (j.Enabled || j.V1Prefix == "") {
+	j, imported := c.Jobs[v1.JobName]
+	switch {
+	case imported && (j.Enabled || j.V1Prefix == ""):
 		return fmt.Errorf("job %s exists already, so v1 was not imported", v1.JobName)
+	case imported && !activate:
+		return fmt.Errorf("v1 is already imported as job %s; go on with: snapback import-v1 --activate", v1.JobName)
 	}
 	found, err := v1.Detect(ctx, a.eng.Paths, a.eng.Runner)
 	if err != nil {
@@ -436,6 +440,9 @@ func (a *app) importV1(ctx context.Context, file string, activate bool, password
 	}
 	if file != "" {
 		found.ConfigPath = file
+	}
+	if imported {
+		return a.takeOver(ctx, *found, activate)
 	}
 	in, err := v1.Import(ctx, found.ConfigPath, a.eng.Runner)
 	if err != nil {
@@ -464,14 +471,18 @@ func (a *app) importV1(ctx context.Context, file string, activate bool, password
 	for _, w := range in.Warnings {
 		a.warn("%s", w)
 	}
+	return a.takeOver(ctx, *found, activate)
+}
+
+func (a *app) takeOver(ctx context.Context, found v1.Found, activate bool) error {
 	if !a.runChecks(ctx, v1.JobName, true) {
-		return errors.New("the settings are imported, but the test failed; v1 stays in charge")
+		return fmt.Errorf("the settings are imported, but the test failed; v1 stays in charge. Correct them with: snapback job edit %s", v1.JobName)
 	}
 	if !activate {
 		a.say("The v1 settings are imported as job %s. v1 stays in charge until you run: snapback import-v1 --activate", v1.JobName)
 		return nil
 	}
-	return a.activateV1(ctx, *found)
+	return a.activateV1(ctx, found)
 }
 
 func (a *app) v1Password(ctx context.Context, ch *change, password *secretFlags) error {
@@ -506,7 +517,7 @@ func (a *app) saveV1(in v1.Imported, ch change) error {
 		put(&c.Destinations, map[string]config.Destination{v1.DestinationName: in.Destination})
 		put(&c.Jobs, map[string]config.Job{v1.JobName: ch.job})
 		put(&s.Databases, in.Secrets.Databases)
-		put(&s.Passwords, map[string][]string{v1.JobName: {ch.password}})
+		s.AddPassword(v1.JobName, ch.password)
 		put(&s.V1Zip, in.Secrets.V1Zip)
 		put(&s.Webhooks, in.Secrets.Webhooks)
 		if in.Channel.Name != "" {
@@ -517,6 +528,17 @@ func (a *app) saveV1(in v1.Imported, ch change) error {
 }
 
 func (a *app) activateV1(ctx context.Context, f v1.Found) error {
+	c, _, err := a.settings()
+	if err != nil {
+		return err
+	}
+	j := c.Jobs[v1.JobName]
+	if !j.Encryption.Saved {
+		return fmt.Errorf("nobody has proved yet that the backup password is saved; make one with: snapback job edit %s --encryption password", v1.JobName)
+	}
+	if f.CronLine != "" && j.Schedule == "" {
+		return fmt.Errorf("v1 runs on a schedule, but job %s has none; set it with: snapback job edit %s --schedule \"0 2 * * *\". v1 stays in charge", v1.JobName, v1.JobName)
+	}
 	enable := func(on bool) error {
 		return a.changeJob(v1.JobName, func(j *config.Job) error { j.Enabled = on; return nil })
 	}
@@ -537,7 +559,7 @@ func (a *app) activateV1(ctx context.Context, f v1.Found) error {
 		return err
 	}
 	a.say("Job %s has taken over from v1. The old settings are kept in %s", v1.JobName, old)
-	if f.Schedule == "" {
+	if j.Schedule == "" {
 		a.warn("v1 had no cron line, so the job has no schedule; set one with: snapback job edit %s --schedule \"0 2 * * *\"", v1.JobName)
 	}
 	return nil

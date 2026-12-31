@@ -382,6 +382,7 @@ func (e *Engine) checkTarget(ctx context.Context, t *target) error {
 func (e *Engine) extractDumps(ctx context.Context, b *contents, targets []*target, meta archive.Meta) error {
 	dumps := map[string]string{}
 	for _, t := range targets {
+		t.oldDump = t.file + ".old"
 		key := t.Source + "/" + t.Database
 		if first, ok := dumps[key]; ok {
 			t.file = first
@@ -487,7 +488,13 @@ func (e *Engine) createAndLoad(ctx context.Context, t *target, meta archive.DBMe
 	}
 	defer f.Close()
 	e.step("load", t.As)
-	return true, t.driver.Load(ctx, t.As, f)
+	if err := t.driver.Load(ctx, t.As, f); err != nil {
+		return true, err
+	}
+	if err := t.driver.Settings(ctx, t.As, meta); err != nil {
+		e.step("warning", fmt.Sprintf("%s is restored, but not all of its settings: %v", t.As, e.safe(err)))
+	}
+	return true, nil
 }
 
 // rollBack must finish even when the person pressed Ctrl-C.

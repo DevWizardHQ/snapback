@@ -81,6 +81,8 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 	}
 	if err == nil && m.Result == manifest.Complete {
 		if warning := e.pruneAfter(ctx, c, sec, job); warning != "" {
+			after, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
+			defer cancel()
 			e.notify(after, c, sec, job, "warning", warning)
 		}
 	}
@@ -425,7 +427,7 @@ func (b *backupRun) upload(ctx context.Context, store storage.Store, dir string)
 		return fmt.Errorf("upload: %w", err)
 	}
 	b.m.Finished = b.Now().UTC()
-	text, err := json.MarshalIndent(b.m, "", "  ")
+	text, err := json.MarshalIndent(withoutDetails(b.m), "", "  ")
 	if err != nil {
 		return err
 	}
@@ -433,6 +435,18 @@ func (b *backupRun) upload(ctx context.Context, store storage.Store, dir string)
 		return fmt.Errorf("upload the manifest: %w", err)
 	}
 	return nil
+}
+
+// withoutDetails leaves out reasons and warnings, because they name files and the manifest is not encrypted.
+func withoutDetails(m manifest.Manifest) manifest.Manifest {
+	m.Missing = slices.Clone(m.Missing)
+	for i := range m.Missing {
+		m.Missing[i].Reason = "see the log on the server"
+	}
+	if n := len(m.Warnings); n > 0 {
+		m.Warnings = []string{fmt.Sprintf("%d warnings; see the log on the server", n)}
+	}
+	return m
 }
 
 func (b *backupRun) verify(ctx context.Context, store storage.Store, name string) error {

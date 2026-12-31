@@ -35,6 +35,8 @@ type Driver interface {
 	Create(ctx context.Context, db string, m archive.DBMeta) error
 	Drop(ctx context.Context, db string) error
 	Load(ctx context.Context, db string, r io.Reader) error
+	// Settings comes after Load, since a setting such as read-only would stop the loading.
+	Settings(ctx context.Context, db string, m archive.DBMeta) error
 }
 
 func Open(c Conn, r runner.Runner) (Driver, error) {

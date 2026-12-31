@@ -74,7 +74,7 @@ func TestExistingRemoteUsesUserConfig(t *testing.T) {
 	}
 	_ = s.Delete(ctx, "x")
 	c := f.calls[0]
-	if len(c.Env) != 0 || !strings.Contains(strings.Join(c.Args, " "), "myremote:bucket/path/x") || strings.Contains(strings.Join(c.Args, " "), "--config") {
+	if strings.Contains(strings.Join(c.Env, " "), "RCLONE_CONFIG") || !strings.Contains(strings.Join(c.Args, " "), "myremote:bucket/path/x") || strings.Contains(strings.Join(c.Args, " "), "--config") {
 		t.Errorf("got %+v", c)
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/DevWizardHQ/snapback/internal/crypt"
@@ -26,11 +28,50 @@ func checkName(kind, s string) error {
 	return nil
 }
 
+// cronField leaves out what the parser allows but classic cron may not: "?" and "5/15".
+var cronField = regexp.MustCompile(`(?i)^(\*(/\d+)?|[0-9a-z]+(-[0-9a-z]+(/\d+)?)?)(,(\*(/\d+)?|[0-9a-z]+(-[0-9a-z]+(/\d+)?)?))*$`)
+
+var daysTo7 = regexp.MustCompile(`^(\d)-7(?:/(\d+))?$`)
+
+// sundayAsZero rewrites day 7, which cron accepts for Sunday and the parser does not.
+func sundayAsZero(field string) string {
+	parts := strings.Split(field, ",")
+	for i, p := range parts {
+		if p == "7" {
+			parts[i] = "0"
+		}
+		m := daysTo7.FindStringSubmatch(p)
+		if m == nil {
+			continue
+		}
+		from, _ := strconv.Atoi(m[1])
+		step, _ := strconv.Atoi(m[2])
+		if m[2] != "" && step == 0 {
+			continue
+		}
+		var days []string
+		for d := from; d <= 7; d += max(step, 1) {
+			days = append(days, strconv.Itoa(d%7))
+		}
+		if len(days) > 0 {
+			parts[i] = strings.Join(days, ",")
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
 func ParseSchedule(spec string) (cron.Schedule, error) {
 	if len(strings.Fields(spec)) != 5 || strings.ContainsAny(spec, "\n\r%=") {
 		return nil, fmt.Errorf("schedule %q: expected five cron fields, such as \"0 2 * * *\"", spec)
 	}
-	s, err := cron.ParseStandard(spec)
+	fields := strings.Fields(spec)
+	for _, f := range fields {
+		if !cronField.MatchString(f) {
+			return nil, fmt.Errorf("schedule %q: %q is not something every cron understands", spec, f)
+		}
+	}
+	fields[4] = sundayAsZero(fields[4])
+	s, err := cron.ParseStandard(strings.Join(fields, " "))
 	if err != nil {
 		return nil, fmt.Errorf("schedule %q: %w", spec, err)
 	}
@@ -139,6 +180,10 @@ func (s Source) validate() error {
 	case "mysql", "mariadb", "postgresql":
 		if len(s.Databases) == 0 && !s.All {
 			return errors.New("databases: choose at least one, or all")
+		}
+		names := slices.Sorted(slices.Values(s.Databases))
+		if len(slices.Compact(names)) != len(s.Databases) {
+			return errors.New("databases: one is named twice")
 		}
 	case "files":
 		if len(s.Paths) == 0 {

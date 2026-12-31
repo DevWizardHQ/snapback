@@ -40,7 +40,7 @@ func readMachineID() string {
 // SetupIdentity always makes a new ID, so backups go to a new folder.
 func SetupIdentity(c *config.Config, name string) error {
 	if !config.ValidName(name) {
-		return fmt.Errorf("server name %q: use letters, numbers, dots, dashes and underscores", name)
+		return fmt.Errorf("server name %q: use 1 to 40 lower-case letters, digits and dashes", name)
 	}
 	b := make([]byte, 3)
 	if _, err := rand.Read(b); err != nil {

@@ -61,8 +61,11 @@ func (e *Engine) progress(phase, item string) storage.Progress {
 }
 
 func (e *Engine) load() (config.Config, config.Secrets, error) {
-	c, sec, _, err := e.Store.Load()
+	c, sec, warnings, err := e.Store.Load()
 	e.Redactor.Add(sec.All()...)
+	for _, w := range warnings {
+		e.step("warning", w)
+	}
 	return c, sec, err
 }
 

@@ -111,7 +111,6 @@ func (e *Engine) makeSafety(ctx context.Context, t *target, work string) (string
 		return "", err
 	}
 	t.oldMeta.Name = t.As
-	t.oldDump = t.file + ".old"
 	if err := dumpFile(ctx, dump{driver: t.driver, name: t.As, file: t.oldDump}); err != nil {
 		return "", err
 	}

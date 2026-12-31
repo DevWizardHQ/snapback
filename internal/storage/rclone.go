@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,6 +64,8 @@ func Open(d config.Destination, k config.S3Keys, r runner.Runner) (Store, error)
 	return &rclone{run: r, env: env, args: []string{"--config="}, base: "snapback:" + where}, nil
 }
 
+var lowMemory = []string{"GOGC=25", "RCLONE_BUFFER_SIZE=0", "RCLONE_S3_UPLOAD_CONCURRENCY=2"}
+
 func (s *rclone) at(name string) string {
 	if name == "" {
 		return s.base
@@ -71,7 +74,7 @@ func (s *rclone) at(name string) string {
 }
 
 func (s *rclone) exec(ctx context.Context, c runner.Cmd) error {
-	c.Name, c.Env, c.Args = "rclone", s.env, append(c.Args, s.args...)
+	c.Name, c.Env, c.Args = "rclone", append(slices.Clone(lowMemory), s.env...), append(c.Args, s.args...)
 	err := s.run.Run(ctx, c)
 	var ee *runner.ExitError
 	if errors.As(err, &ee) {

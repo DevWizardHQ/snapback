@@ -416,3 +416,34 @@ func TestV1ZipRestore(t *testing.T) {
 		t.Error("a v1 backup that is not listed was accepted")
 	}
 }
+
+func TestOverwriteTwoFromOneDump(t *testing.T) {
+	x := newEnv(t)
+	_, err := x.Backup(ctx, "shop", BackupOptions{})
+	must(t, err)
+	x.db.data["shop"], x.db.data["blog"] = "new shop", "new blog"
+	_, err = x.Restore(ctx, RestoreRequest{Location: Location{Job: "shop"}, ID: Latest, Opener: x.opener(), Databases: []DBTarget{
+		{Database: "shop", As: "shop", Overwrite: true}, {Database: "shop", As: "blog", Overwrite: true}}})
+	must(t, err)
+	if x.db.data["shop"] != "shop data" || x.db.data["blog"] != "shop data" {
+		t.Errorf("got %v", x.db.data)
+	}
+}
+
+func TestSettingsAreRestoredAfterTheData(t *testing.T) {
+	x := newEnv(t)
+	_, err := x.Backup(ctx, "shop", BackupOptions{})
+	must(t, err)
+	x.db.fail["settings copy"] = errors.New("unknown setting")
+	var warned string
+	x.Progress = func(s Step) {
+		if s.Phase == "warning" {
+			warned = s.Item
+		}
+	}
+	_, err = x.Restore(ctx, RestoreRequest{Location: Location{Job: "shop"}, ID: Latest, Opener: x.opener(), Databases: []DBTarget{{Database: "shop", As: "copy"}}})
+	must(t, err)
+	if x.db.data["copy"] != "shop data" || !strings.Contains(warned, "unknown setting") {
+		t.Errorf("got %v, %q", x.db.data, warned)
+	}
+}

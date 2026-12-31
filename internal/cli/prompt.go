@@ -101,6 +101,12 @@ func (s *secretFlags) read(a *app) (string, error) {
 			return "", err
 		}
 		text = string(b)
+	} else if s.name == "key" {
+		b, err := io.ReadAll(a.lines)
+		if err != nil {
+			return "", err
+		}
+		text = string(b)
 	} else {
 		line, err := a.lines.ReadString('\n')
 		if err != nil && line == "" {

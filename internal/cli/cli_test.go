@@ -107,8 +107,9 @@ type fakeDB struct {
 	fail map[string]error
 }
 
-func (f *fakeDB) Tools() error               { return nil }
-func (f *fakeDB) Ping(context.Context) error { return f.fail["ping"] }
+func (*fakeDB) Settings(context.Context, string, archive.DBMeta) error { return nil }
+func (f *fakeDB) Tools() error                                         { return nil }
+func (f *fakeDB) Ping(context.Context) error                           { return f.fail["ping"] }
 func (f *fakeDB) List(context.Context) ([]string, error) {
 	var out []string
 	for n := range f.data {
@@ -639,8 +640,9 @@ func TestImportV1Activate(t *testing.T) {
 	w := newWorld(t)
 	file := w.v1()
 	w.storage = errors.New("no access")
-	if r := w.do(nil, "import-v1", "--activate"); r.code != 1 || w.run.crontab != v1Cron {
-		t.Errorf("got %+v, %s", r, w.run.crontab)
+	first := w.do(nil, "import-v1", "--activate")
+	if first.code != 1 || w.run.crontab != v1Cron {
+		t.Errorf("got %+v, %s", first, w.run.crontab)
 	}
 	if c, _ := w.config(); c.Jobs["main"].Enabled {
 		t.Error("enabled although the test failed")
@@ -659,7 +661,7 @@ func TestImportV1Activate(t *testing.T) {
 	if _, err := os.Stat(file); err == nil || st.Mode().Perm() != 0o600 {
 		t.Error("the old settings are still readable by others")
 	}
-	if !strings.Contains(r.out+r.err, "change these passwords") || strings.Contains(r.out+r.err, "testpass123") {
+	if !strings.Contains(first.out+first.err, "change these passwords") || strings.Contains(r.out+r.err, "testpass123") {
 		t.Errorf("got %+v", r)
 	}
 	w.ok("backup")
@@ -771,4 +773,131 @@ func TestCommandsAreDocumented(t *testing.T) {
 		}
 	}
 	walk((&app{}).root())
+}
+
+func TestEditDoesNotReplaceProof(t *testing.T) {
+	w := newWorld(t)
+	w.tty = true
+	w.ok("server", "init", "web")
+	w.ok("destination", "add", "main", "--remote", "r", "--bucket", "b")
+	for _, mode := range []string{"key", "password"} {
+		w.do(typed("a", "b", "c"), "job", "add", mode, "--path", w.files, "--encryption", mode)
+		w.ok("job", "edit", mode, "--daily", "14")
+		if r := w.do(typed("a", "b", "c"), "job", "enable", mode); r.code != 1 {
+			t.Errorf("%s: enabled without proof after an edit: %+v", mode, r)
+		}
+		r := w.do(typed("a", "b", "c"), "job", "edit", mode, "--encryption", mode)
+		if r.code != 1 || lastShown(r.out+r.err) == "" {
+			t.Errorf("%s: asking for the encryption again made no new secret: %+v", mode, r)
+		}
+		secret := ""
+		answer := func(screen string) string { secret = lastShown(screen); return secret }
+		if r := w.do(&answers{next: []func(string) string{answer}}, "job", "edit", mode, "--encryption", mode); r.code != 0 {
+			t.Errorf("%s: %+v", mode, r)
+		}
+		w.ok("job", "enable", mode)
+	}
+}
+
+func TestActivateKeepsEdits(t *testing.T) {
+	w := newWorld(t)
+	w.v1()
+	w.run.crontab = strings.Replace(v1Cron, "0 4 * * *", "0 4 * * 1#2", 1)
+	old := w.run.crontab
+	w.ok("import-v1")
+	if r := w.do(nil, "import-v1", "--activate"); r.code != 1 || !strings.Contains(r.err, "schedule") || w.run.crontab != old {
+		t.Errorf("activated without a schedule: %+v\n%s", r, w.run.crontab)
+	}
+	if r := w.do(nil, "import-v1"); r.code != 1 || !strings.Contains(r.err, "already") {
+		t.Errorf("imported again: %+v", r)
+	}
+	w.ok("job", "edit", "main", "--schedule", "0 4 * * 7", "--host", "db.internal")
+	w.ok("import-v1", "--activate")
+	c, _ := w.config()
+	j := c.Jobs["main"]
+	host := ""
+	for _, s := range j.Sources {
+		host += s.Host
+	}
+	if !j.Enabled || j.Schedule != "0 4 * * 7" || host != "db.internal" || !strings.Contains(w.run.crontab, "0 4 * * 7") {
+		t.Errorf("got %+v\n%s", j, w.run.crontab)
+	}
+}
+
+func TestOldPasswordsSurviveImports(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	locked := filepath.Join(w.home, "locked.age")
+	w.ok("config", "export", locked, "--with-secrets", "--password-file", w.file("export-pw"))
+	w.ok("job", "edit", "shop", "--backup-password-file", w.file("newer-secret"))
+	w.ok("backup")
+	w.ok("restore", "shop", "--db", "shop", "--overwrite", "--yes")
+	_, before := w.config()
+	w.ok("config", "import", locked, "--password-file", w.file("export-pw"), "--yes")
+	_, after := w.config()
+	if !reflect.DeepEqual(after.Passwords["shop"], []string{"backup-secret", "newer-secret"}) || after.SafetyKey != before.SafetyKey || after.SafetyKey == "" {
+		t.Errorf("got %v", after.Passwords)
+	}
+	w.v1()
+	w.ok("import-v1")
+	w.ok("job", "edit", "main", "--backup-password-file", w.file("second"))
+	w.ok("job", "remove", "main", "--yes")
+	w.ok("import-v1")
+	if _, s := w.config(); !reflect.DeepEqual(s.Passwords["main"], []string{"testpass123", "second"}) {
+		t.Errorf("got %v", s.Passwords["main"])
+	}
+}
+
+func TestKeyFileOnStandardInput(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	private, public, err := crypt.GenerateKey()
+	must(t, err)
+	w.ok("job", "edit", "shop", "--public-key", public)
+	w.ok("backup")
+	in := strings.NewReader("# created: today\n# public key: " + public + "\n" + private + "\n")
+	if r := w.do(in, "restore", "shop", "--key-stdin", "--db", "shop:copy", "--yes"); r.code != 0 {
+		t.Errorf("got %+v", r)
+	}
+}
+
+func TestAsksWhenSavedPasswordIsWrong(t *testing.T) {
+	w := newWorld(t)
+	w.backedUp()
+	must(t, config.NewStore(paths.Resolve(501, w.home)).Update(func(_ *config.Config, s *config.Secrets) error {
+		s.Passwords["shop"] = []string{"another"}
+		return nil
+	}))
+	if r := w.do(nil, "restore", "shop", "--db", "shop:copy", "--yes"); r.code != 2 || !strings.Contains(r.err, "--password-file") {
+		t.Errorf("got %+v", r)
+	}
+	w.tty = true
+	if r := w.do(typed("backup-secret"), "restore", "shop", "--db", "shop:copy", "--yes"); r.code != 0 {
+		t.Errorf("got %+v", r)
+	}
+}
+
+func TestActivateAfterUnprovenPassword(t *testing.T) {
+	w := newWorld(t)
+	w.v1()
+	w.ok("import-v1")
+	must(t, config.NewStore(paths.Resolve(501, w.home)).Update(func(c *config.Config, _ *config.Secrets) error {
+		j := c.Jobs["main"]
+		j.Encryption.Saved = false
+		c.Jobs["main"] = j
+		return nil
+	}))
+	r := w.do(nil, "import-v1", "--activate")
+	if r.code != 1 || !strings.Contains(r.err, "job edit main --encryption password") || w.run.crontab != v1Cron {
+		t.Fatalf("got %+v", r)
+	}
+	w.tty = true
+	answer := &answers{next: []func(string) string{lastShown}}
+	if r := w.do(answer, "job", "edit", "main", "--encryption", "password"); r.code != 0 {
+		t.Fatalf("got %+v", r)
+	}
+	w.ok("import-v1", "--activate")
+	if c, _ := w.config(); !c.Jobs["main"].Enabled || w.run.crontab == v1Cron {
+		t.Errorf("not activated: %+v", c.Jobs["main"])
+	}
 }
