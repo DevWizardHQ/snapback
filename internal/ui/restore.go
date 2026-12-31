@@ -162,12 +162,10 @@ func newRestoreFile(u *env, at engine.Location) screen {
 			}
 			return open(req)
 		}},
-		{skip: func() bool { return !locked }, busy: "Reading…", fields: func() []huh.Field { return keyFields(&v.Key) }, check: func() job {
+		{skip: func() bool { return !locked }, busy: "Reading…", forget: &v.Key, fields: func() []huh.Field { return keyFields(&v.Key) }, check: func() job {
 			req := r.req
 			req.LocalFile, _ = folderPath(v.Path)
-			text := v.Key
-			v.Key = ""
-			if err := unlock(u, &req, text); err != nil {
+			if err := unlock(u, &req, v.Key); err != nil {
 				return only(func(context.Context) error { return err })
 			}
 			return open(req)
@@ -206,7 +204,6 @@ type restore struct {
 	saved    bool                // the job's own connection can be used
 	probeErr error
 	other    *dbdump.Conn // the server entered for this restore
-	res      engine.RestoreResult
 }
 
 type restoreValues struct {
@@ -653,11 +650,10 @@ func (r *restore) after(err error) tea.Cmd {
 
 func (r *restore) askKey(why error) screen {
 	var typed string
-	return newForm(r.u, r.title, new(string), []page{{info: func() string { return warn(r.u.text(why)) }, fields: func() []huh.Field { return keyFields(&typed) },
+	return newForm(r.u, r.title, new(string), []page{{info: func() string { return warn(r.u.text(why)) }, forget: &typed, fields: func() []huh.Field { return keyFields(&typed) },
 		check: func() job {
 			req := r.req
 			err := unlock(r.u, &req, typed)
-			typed = ""
 			return func(context.Context) (func(), error) { return func() { r.req = req }, err }
 		}}}, func() tea.Cmd { return replace(r.run()) })
 }

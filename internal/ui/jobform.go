@@ -433,6 +433,20 @@ func (f *jobForm) cron() string {
 	return v.Job.Schedule
 }
 
+func ownPassword(own, again *string) []huh.Field {
+	return []huh.Field{secret("Password", "at least 12 characters", own, func(s string) error {
+		if len([]rune(s)) < 12 {
+			return errors.New("use at least 12 characters")
+		}
+		return nil
+	}), secret("The same password again", "", again, func(s string) error {
+		if s != *own {
+			return errors.New("the two passwords are not the same")
+		}
+		return nil
+	})}
+}
+
 func (f *jobForm) encryption() []page {
 	v := f.v
 	return []page{
@@ -444,17 +458,7 @@ func (f *jobForm) encryption() []page {
 				huh.NewOption("A public key I already have", "public"))
 		})},
 		{title: "Encryption", skip: func() bool { return v.Encrypt != "own" }, fields: func() []huh.Field {
-			return []huh.Field{secret("Password", "at least 12 characters", &v.Own, func(s string) error {
-				if len([]rune(s)) < 12 {
-					return errors.New("use at least 12 characters")
-				}
-				return nil
-			}), secret("The same password again", "", &v.Again, func(s string) error {
-				if s != v.Own {
-					return errors.New("the two passwords are not the same")
-				}
-				return nil
-			})}
+			return ownPassword(&v.Own, &v.Again)
 		}},
 		{title: "Encryption", skip: func() bool { return v.Encrypt != "public" }, fields: one(func() huh.Field {
 			return input("Public key", "it starts with age1", &v.Public, func(s string) error {

@@ -175,7 +175,7 @@ func TestQuitAsksDuringOperation(t *testing.T) {
 }
 
 // inTerminal runs the program as the command does, with keys from a pipe.
-func inTerminal(t *testing.T, ctx context.Context, s *plainScreen, during func(keys io.Writer)) (error, string) {
+func inTerminal(t *testing.T, ctx context.Context, s *plainScreen, during func(keys io.Writer)) (string, error) {
 	t.Helper()
 	w := testkit.New(t)
 	m := newManager(t, w)
@@ -192,16 +192,16 @@ func inTerminal(t *testing.T, ctx context.Context, s *plainScreen, during func(k
 	select {
 	case err := <-end:
 		b, _ := os.ReadFile(filepath.Join(w.Paths().LogDir, "snapback.log"))
-		return err, string(b)
+		return string(b), err
 	case <-time.After(5 * time.Second):
 		t.Fatal("the program did not end")
 	}
-	return nil, ""
+	return "", nil
 }
 
 func TestQuitWaitsForCleanup(t *testing.T) {
 	var stopped atomic.Bool
-	err, _ := inTerminal(t, context.Background(), &plainScreen{name: "one", onKey: slow(200*time.Millisecond, &stopped)}, func(keys io.Writer) {
+	_, err := inTerminal(t, context.Background(), &plainScreen{name: "one", onKey: slow(200*time.Millisecond, &stopped)}, func(keys io.Writer) {
 		for _, k := range []string{"a", "q", "y"} {
 			time.Sleep(50 * time.Millisecond)
 			_, _ = io.WriteString(keys, k)
@@ -215,7 +215,7 @@ func TestQuitWaitsForCleanup(t *testing.T) {
 func TestContextEndStopsEverything(t *testing.T) {
 	var stopped atomic.Bool
 	ctx, cancel := context.WithCancel(context.Background())
-	err, _ := inTerminal(t, ctx, &plainScreen{name: "one", onKey: slow(50*time.Millisecond, &stopped)}, func(keys io.Writer) {
+	_, err := inTerminal(t, ctx, &plainScreen{name: "one", onKey: slow(50*time.Millisecond, &stopped)}, func(keys io.Writer) {
 		time.Sleep(50 * time.Millisecond)
 		_, _ = io.WriteString(keys, "a")
 		time.Sleep(50 * time.Millisecond)
@@ -243,7 +243,7 @@ func TestPanicRestoresTerminal(t *testing.T) {
 				}
 			}
 		}
-		err, log := inTerminal(t, context.Background(), s, func(keys io.Writer) {
+		log, err := inTerminal(t, context.Background(), s, func(keys io.Writer) {
 			time.Sleep(50 * time.Millisecond)
 			_, _ = io.WriteString(keys, "a")
 		})

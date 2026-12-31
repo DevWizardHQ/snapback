@@ -166,7 +166,7 @@ func newProof(u *env, name string) screen {
 // newChecks shows whether a new job works, and offers its first backup.
 func newChecks(u *env, name string, warnings []string) screen {
 	return newRun(u, name+" › Checks", "", func(ctx context.Context) (outcome, error) {
-		o := checks(ctx, u, name)
+		o, _ := checks(ctx, u, name)
 		o.Lines = append([]string{good("Job " + name + " is saved and enabled"), ""}, o.Lines...)
 		o.Warnings = warnings
 		o.Next = []choice{{"b", "Run the first backup", replace(newBackup(u, name))}}
@@ -174,14 +174,15 @@ func newChecks(u *env, name string, warnings []string) screen {
 	})
 }
 
-func checks(ctx context.Context, u *env, name string) outcome {
-	var o outcome
+func checks(ctx context.Context, u *env, name string) (o outcome, passed bool) {
+	passed = true
 	for _, c := range u.m.Eng.TestJob(ctx, name) {
 		if c.Err != nil {
+			passed = false
 			o.Lines = append(o.Lines, bad(clean(c.Name)+": "+u.text(c.Err)))
 		} else {
 			o.Lines = append(o.Lines, good(clean(c.Name)))
 		}
 	}
-	return o
+	return o, passed
 }

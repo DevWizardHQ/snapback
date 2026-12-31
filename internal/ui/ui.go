@@ -57,7 +57,7 @@ type (
 	pushMsg    struct{ s screen }
 	popMsg     struct{}
 	replaceMsg struct{ s screen }
-	homeMsg    struct{}
+	homeMsg    struct{ next bool }
 	question   struct {
 		text, yes string // without yes it is only a message, gone with the next key
 		then      tea.Cmd
@@ -113,7 +113,7 @@ func newRoot(ctx context.Context, m *manage.Manager) *root {
 	r := &root{env: &env{m: m, tasks: newTasks(ctx), now: m.Eng.Now, kept: map[string]kept{}}}
 	m.Eng.Progress = r.env.tasks.step
 	r.env.tasks.report = r.defect
-	r.stack = []screen{firstScreen(r.env)}
+	r.stack = firstScreens(r.env, true)
 	return r
 }
 
@@ -168,7 +168,7 @@ func (r *root) Update(msg tea.Msg) (m tea.Model, cmd tea.Cmd) {
 		}
 		return r, nil
 	case homeMsg:
-		r.stack = []screen{firstScreen(r.env)}
+		r.stack = firstScreens(r.env, msg.next)
 		return r, r.enter()
 	case question:
 		r.asking = &msg

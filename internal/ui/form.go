@@ -23,6 +23,7 @@ type page struct {
 	fields func() []huh.Field
 	warn   func() string // a question before going on
 	check  func() job    // reads the values, then runs apart from them; the form stays here when it fails
+	forget *string       // a secret that is emptied when the check fails
 	busy   string
 	info   func() string  // stands above the fields
 	open   func() tea.Cmd // may show another screen instead of going on
@@ -66,6 +67,11 @@ type nextPageMsg struct {
 func newForm(u *env, title string, values any, pages []page, done func() tea.Cmd) *form {
 	f := &form{u: u, title: title, values: values, before: fmt.Sprintf("%v", values), pages: pages, done: done, at: -1}
 	f.at = f.next()
+	return f
+}
+
+func (f *form) saveWith(save func() job) *form {
+	f.save = save
 	return f
 }
 
@@ -158,6 +164,9 @@ func (f *form) Update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 		f.loading = 0
 		if msg.Err != nil {
+			if secret := f.pages[f.at].forget; secret != nil {
+				*secret = ""
+			}
 			if !errors.Is(msg.Err, context.Canceled) {
 				f.err = f.u.text(msg.Err)
 			}

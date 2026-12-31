@@ -186,7 +186,7 @@ func (s *jobScreen) key(k string) tea.Cmd {
 	case k == "e":
 		return edit(s.u, *s.status)
 	case k == "t":
-		return push(newRun(s.u, s.at.Job+" › Test", "", func(ctx context.Context) (outcome, error) { return checks(ctx, s.u, s.at.Job), nil }))
+		return push(newRun(s.u, s.at.Job+" › Test", "", func(ctx context.Context) (outcome, error) { o, _ := checks(ctx, s.u, s.at.Job); return o, nil }))
 	case k == "x":
 		return push(newMore(s.u, s.at.Job, len(s.catalog.V1) > 0))
 	}

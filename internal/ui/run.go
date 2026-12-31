@@ -252,9 +252,10 @@ func newBackup(u *env, job string) screen {
 	return newRun(u, job+" › Backup", "Stop this backup?", func(ctx context.Context) (outcome, error) {
 		m, err := u.m.Eng.Backup(ctx, job, engine.BackupOptions{})
 		var o outcome
-		if m.Result == manifest.Complete {
+		switch m.Result {
+		case manifest.Complete:
 			o.Lines = append(o.Lines, good("complete backup "+m.ID+", "+engine.SizeText(m.Size)))
-		} else if m.Result == manifest.Partial {
+		case manifest.Partial:
 			o.Lines = append(o.Lines, warn("partial backup "+m.ID+", "+engine.SizeText(m.Size)))
 			o.Lines = append(o.Lines, missing(m.Missing)...)
 		}

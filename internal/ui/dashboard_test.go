@@ -104,7 +104,7 @@ func TestDashboardWithoutJobs(t *testing.T) {
 	w := testkit.New(t)
 	m := setUp(t, w)
 	must(t, m.RemoveJob(context.Background(), "shop"))
-	u := newUI(t, w)
+	u := newUI(t, w).wait("New job").press("esc")
 	u.wait("No jobs yet", "n New job").press("b", "r", "p", "enter").wait("No jobs yet")
 }
 

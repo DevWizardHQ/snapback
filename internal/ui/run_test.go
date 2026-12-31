@@ -147,7 +147,7 @@ func TestDisabledJobCannotRun(t *testing.T) {
 	u := newUI(t, w).wait("– disabled").press("b").wait("shop is disabled", "e enables it")
 	u.press("down").gone("e enables it")
 	addJob(t, w, m, "new", func(ch *manage.JobChange) { ch.Unproven = true })
-	u = newUI(t, w).wait("– password not confirmed").press("b").wait("not confirmed", "e ")
+	newUI(t, w).wait("– password not confirmed").press("b").wait("not confirmed", "e ")
 }
 
 func TestStepsAreGrouped(t *testing.T) {

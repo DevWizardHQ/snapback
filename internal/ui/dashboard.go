@@ -38,7 +38,8 @@ type dashboard struct {
 	table   table
 	jobs    []manage.Status
 	err     error
-	moved   bool // this machine is not the one the settings were made on
+	moved   bool            // this machine is not the one the settings were made on
+	pending map[string]bool // jobs that Snapback 1 still does
 	clock   int
 	loading int
 	asked   string
@@ -52,8 +53,12 @@ func (d *dashboard) Title() string { return "Snapback " + engine.Version }
 func (d *dashboard) Leave() string { return "" }
 
 func (d *dashboard) Init() tea.Cmd {
-	d.asked = ""
-	return tea.Batch(d.read(), d.count())
+	d.asked, d.pending = "", map[string]bool{}
+	tick := d.read()
+	for _, s := range d.jobs {
+		d.pending[s.Name] = pendingV1(d.u, s) != nil
+	}
+	return tea.Batch(tick, d.count())
 }
 
 func (d *dashboard) read() tea.Cmd {
@@ -243,6 +248,9 @@ func backUp(u *env, s manage.Status) tea.Cmd {
 
 // edit opens what a job needs next: the proof, being enabled again, or its settings.
 func edit(u *env, s manage.Status) tea.Cmd {
+	if in := pendingV1(u, s); in != nil {
+		return push(newTakeOver(u, in))
+	}
 	switch {
 	case s.Job.Enabled:
 		return push(newJobForm(u, s.Name))
@@ -278,6 +286,8 @@ func (d *dashboard) problem() string {
 	}
 	var out []string
 	switch {
+	case d.pending[s.Name]:
+		out = append(out, "Snapback 1 is still in charge: press e to go on with the switch")
 	case !s.Job.Enabled && !s.Job.Encryption.Saved:
 		out = append(out, "the job waits until you confirm that its password or key is saved: press e")
 	case !s.Job.Enabled:

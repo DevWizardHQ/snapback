@@ -100,6 +100,7 @@ func newSettings(u *env) screen {
 		"server":        func() screen { return newServer(u) },
 		"export":        func() screen { return newExport(u) },
 		"import":        func() screen { return newImport(u) },
+		"others":        func() screen { return newOthers(u) },
 	}
 	return &list{u: u, title: "Settings", rows: func(config.Config) []row {
 		return []row{
@@ -108,6 +109,7 @@ func newSettings(u *env) screen {
 			{id: "server", cells: []string{"Server", faint.Render("the name of this server's backup folder")}},
 			{id: "export", cells: []string{"Export settings", faint.Render("one encrypted file with everything")}},
 			{id: "import", cells: []string{"Import settings", faint.Render("from such a file")}},
+			{id: "others", cells: []string{"Backups of other servers", faint.Render("in the same storage")}},
 		}
 	}, actions: []action{{"enter", "Open", true, func(id string) tea.Cmd { return push(open[id]()) }}}}
 }
