@@ -26,7 +26,7 @@ func mongoRoundTrip(t *testing.T, c Conn) {
 	from, to := "Snapback-Test_src", "snapback-test_dst"
 	noErr(t, d.Drop(ctx, from))
 	noErr(t, d.Drop(ctx, to))
-	t.Cleanup(func() { noErr(t, d.Drop(ctx, from)); noErr(t, d.Drop(ctx, to)) })
+	defer func() { noErr(t, d.Drop(ctx, from)); noErr(t, d.Drop(ctx, to)) }()
 	var n int
 	noErr(t, m.ask(ctx, &n, `var d = c.getSiblingDB(a[0]); d.item.insertMany([{_id: 1, name: "বাংলা 😀"}, {_id: 2, n: Long("9007199254740993")}]);
 		d.item.createIndex({name: 1}, {unique: true}); d.createView("names", "item", [{$project: {name: 1}}]); d.other.insertOne({x: 1}); out = 1`, from))
