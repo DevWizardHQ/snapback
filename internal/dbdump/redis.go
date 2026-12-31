@@ -26,10 +26,11 @@ import (
 // RedisName is the one item a Redis server has, because it is saved and restored as a whole.
 const RedisName = "redis"
 
-const redisStartTime = 10 * time.Minute
+const redisPowerTime = 10 * time.Minute
 
 var (
 	ErrRedisStop = errors.New("Snapback cannot stop and start this Redis")
+	ErrUntouched = errors.New("the data in Redis was not changed")
 
 	redisError   = regexp.MustCompile(`^(\(error\) )?(ERR|NOAUTH|WRONGPASS|NOPERM|LOADING|MASTERDOWN|MISCONF|DENIED|READONLY)\b`)
 	serviceUnit  = regexp.MustCompile(`([^/]+\.service)\s*$`)
@@ -194,18 +195,8 @@ func (r *redis) prepare(ctx context.Context) (*redisPlan, error) {
 		return nil, errors.New("this Redis is part of a cluster, which Snapback cannot restore")
 	}
 	p := &redisPlan{}
-	for name, to := range map[string]*string{"dir": &p.dir, "dbfilename": &p.file, "appendfilename": &p.aof, "appenddirname": &p.appendDir} {
-		if *to, err = r.setting(ctx, name); err != nil {
-			return nil, err
-		}
-	}
-	appendOnly, err := r.setting(ctx, "appendonly")
-	if err != nil {
+	if err := r.readSettings(ctx, p); err != nil {
 		return nil, err
-	}
-	p.appendOnly = appendOnly == "yes"
-	if !path.IsAbs(p.dir) || p.file == "" || p.appendOnly && p.aof == "" {
-		return nil, errors.New("Redis does not tell where its data is")
 	}
 	if r.conn.Container != "" {
 		err = r.prepareContainer(ctx, p)
@@ -217,6 +208,23 @@ func (r *redis) prepare(ctx context.Context) (*redisPlan, error) {
 	}
 	r.plan = p
 	return p, nil
+}
+
+func (r *redis) readSettings(ctx context.Context, p *redisPlan) (err error) {
+	for name, to := range map[string]*string{"dir": &p.dir, "dbfilename": &p.file, "appendfilename": &p.aof, "appenddirname": &p.appendDir} {
+		if *to, err = r.setting(ctx, name); err != nil {
+			return err
+		}
+	}
+	appendOnly, err := r.setting(ctx, "appendonly")
+	if err != nil {
+		return err
+	}
+	p.appendOnly = appendOnly == "yes"
+	if !path.IsAbs(p.dir) || p.file == "" || p.appendOnly && p.aof == "" {
+		return errors.New("Redis does not tell where its data is")
+	}
+	return nil
 }
 
 func (r *redis) docker(ctx context.Context, in io.Reader, args ...string) (string, error) {
@@ -233,7 +241,13 @@ func (r *redis) prepareContainer(ctx context.Context, p *redisPlan) error {
 	if auto == "true" {
 		return fmt.Errorf("%w: container %s is removed when it stops", ErrRedisStop, r.conn.Container)
 	}
-	var out bytes.Buffer
+	var kind, out bytes.Buffer
+	if err := r.run.Run(ctx, runner.Cmd{Name: "stat", Args: []string{"-f", "-c", "%T", p.dir}, Stdout: &kind}); err != nil {
+		return err
+	}
+	if strings.TrimSpace(kind.String()) == "tmpfs" {
+		return fmt.Errorf("%w: its data folder %s is in memory and gets lost", ErrRedisStop, p.dir)
+	}
 	if err := r.run.Run(ctx, runner.Cmd{Name: "stat", Args: []string{"-c", "%u %g", p.dir}, Stdout: &out}); err != nil {
 		return err
 	}
@@ -297,23 +311,33 @@ func (r *redis) Load(ctx context.Context, _ string, in io.Reader) error {
 		return err
 	}
 	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
-	if err := copyRDB(f, in); err != nil {
-		return err
+	err = copyRDB(f, in)
+	var p *redisPlan
+	if err == nil {
+		p, err = r.prepare(ctx)
 	}
-	p, err := r.prepare(ctx)
-	if err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
+	if err = errors.Join(err, ctx.Err()); err != nil {
+		return fmt.Errorf("%w; %w", err, ErrUntouched)
 	}
 	// From here on Redis is stopped, so it must be started again whatever happens.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisStartTime)
-	defer cancel()
+	ctx = context.WithoutCancel(ctx)
+	if err := r.replaceData(ctx, p, f); err != nil {
+		return err
+	}
+	// A setting changed while Redis ran is gone after a start, and then Redis may have read its old files.
+	now := *p
+	if err := r.readSettings(ctx, &now); err != nil || now == *p {
+		return err
+	}
+	r.plan = &now
+	return r.replaceData(ctx, r.plan, f)
+}
+
+func (r *redis) replaceData(ctx context.Context, p *redisPlan, f *os.File) error {
 	if err := r.power(ctx, p, "stop"); err != nil {
 		return errors.Join(err, r.power(ctx, p, "start"))
 	}
-	files := p.files(time.Now())
+	files, err := p.files(time.Now()), error(nil)
 	if p.unit != "" {
 		err = p.replace(files, f)
 	} else {
@@ -332,6 +356,8 @@ func (r *redis) Load(ctx context.Context, _ string, in io.Reader) error {
 }
 
 func (r *redis) power(ctx context.Context, p *redisPlan, what string) error {
+	ctx, cancel := context.WithTimeout(ctx, redisPowerTime)
+	defer cancel()
 	if p.unit == "" {
 		_, err := r.docker(ctx, nil, what, r.conn.Container)
 		return err
@@ -416,16 +442,20 @@ func (r *redis) send(ctx context.Context, p *redisPlan, files []redisFile, snaps
 	return err
 }
 
-// wait lasts until Redis has read its data.
+// wait lasts until Redis has read its data, however long that is.
 func (r *redis) wait(ctx context.Context) error {
-	begun := time.Now()
+	silent := time.Now()
 	for {
-		err := r.Ping(ctx)
+		ping, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := r.Ping(ping)
+		cancel()
 		if err == nil {
 			return nil
 		}
-		loading := strings.Contains(err.Error(), "LOADING")
-		if !loading && time.Since(begun) > 45*time.Second {
+		if strings.Contains(err.Error(), "LOADING") {
+			silent = time.Now()
+		}
+		if time.Since(silent) > 45*time.Second {
 			return fmt.Errorf("Redis does not start with the restored data: %w", err)
 		}
 		select {

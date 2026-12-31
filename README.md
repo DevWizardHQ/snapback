@@ -245,7 +245,7 @@ You get the dumps in `databases/` and your files in `files/`.
 | `sqlite` | a copy of each file, safe while programs use it | under any path |
 
 Snapback uses the database's own programs, such as `mysqldump` or `mongodump`. When one is missing, it says so and offers
-to install it.
+to install it on this server. Inside a container you install it yourself.
 
 - **Docker:** choose *One in a Docker container*, or give `--container NAME`. The programs inside the container are used, so
   this server only needs `docker`. `--container-account` takes the user and password from the container's settings.
@@ -367,7 +367,7 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `--file FILE` | Restore from a local backup file. |
 | `--password-file`, `--key-file` | Backup password or private key, when it is not saved on this server. |
 | `--db-to FOLDER` | Write the databases as files into this folder. No server is needed or changed. |
-| `--db-type`, `--db-host`, `--db-port`, `--db-socket`, `--db-user`, `--db-password-file`, `--db-container` | Restore into this database server instead of the job's own. |
+| `--db-type`, `--db-host`, `--db-port`, `--db-socket`, `--db-user`, `--db-password-file`, `--db-container` | Restore into this database server instead of the job's own. The others need `--db-type`. |
 | `--admin-user`, `--admin-password-file` | Database account for this restore only; never saved. |
 | `--create-roles` | Create missing PostgreSQL roles, without login. |
 | `--no-safety` | Do not keep a copy of a database before replacing it. |

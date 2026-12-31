@@ -159,7 +159,7 @@ func (m *machine) setUp(u *terminal, s server, db string) string {
 	u.wait("for you, such as main").keys("main", enter).wait("Where are the backups stored?").keys(down, enter)
 	u.wait("its name in rclone").keys("e2e", enter, m.bucket, enter, "backups", enter)
 	u.wait("for the job, such as shop").keys("shop", enter).wait("What should be backed up?").keys(enter)
-	u.wait("What kind of database server?")
+	u.wait("What kind of database?")
 	for _, kind := range []string{"mysql", "mariadb", "postgresql"} {
 		if kind == s.kind {
 			break

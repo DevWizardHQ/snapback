@@ -75,7 +75,7 @@ func (m *mongo) uri() (string, error) {
 	user := ""
 	if m.conn.User != "" {
 		user = mongoEscape(m.conn.User) + ":" + mongoEscape(m.conn.Password) + "@"
-		if !query.Has("authSource") {
+		if path == "/" && !query.Has("authSource") {
 			query.Set("authSource", "admin")
 		}
 	}
