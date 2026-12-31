@@ -30,7 +30,7 @@ for version in 2.0.0-beta.1 2.0.0-beta.2; do
   list="$list,{\"tag_name\":\"v$version\",\"body\":\"* a change\",\"published_at\":\"2027-01-12T10:00:00Z\",\"assets\":[{\"name\":\"$name\"}]}"
 done
 echo "[${list#,}]" >"$work/www/api/releases"
-sed -e "s#^site=.*#site=$server/site#" -e "s# --proto '=https'##" scripts/install.sh >"$work/www/install.sh"
+sed -e "s#^site=.*#site=$server/site#" -e "s# --proto '=https'##" install.sh >"$work/www/install.sh"
 python3 -m http.server 8099 --bind 127.0.0.1 --directory "$work/www" >"$work/logs/server" 2>&1 &
 pid=$!
 

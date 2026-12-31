@@ -2,9 +2,9 @@ name: Go
 
 on:
   push:
-    branches: [main, v2]
+    branches: [main]
   pull_request:
-    branches: [main, v2]
+    branches: [main]
   workflow_call:
   workflow_dispatch:
 
@@ -91,7 +91,7 @@ jobs:
         with:
           cache: install
       - name: Lint the scripts
-        run: shellcheck scripts/install.sh test/install/run.sh test/install/lifecycle.sh
+        run: shellcheck install.sh test/install/run.sh test/install/lifecycle.sh
       - name: Install script
         run: go test -tags integration ./test/install
       - name: Install, update, go back and uninstall on real systems

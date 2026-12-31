@@ -10,9 +10,9 @@ Snapback runs on your server, dumps MySQL, MariaDB and PostgreSQL, adds the fold
 uploads one file to any S3-compatible storage. One command brings it back: into a new database, over the old one, or on
 a completely new server.
 
-> [!IMPORTANT]
-> This is **version 2**, a full rewrite that has test versions, but no stable release yet. The released version
-> is [v1.0.2](https://github.com/DevWizardHQ/snapback/tree/v1.0.2). Do not trust v2 with your only backup yet.
+> [!NOTE]
+> Version 2 is a full rewrite. If you use version 1, read [Upgrading from v1](#upgrading-from-v1): your old backups can still
+> be restored, and version 1 keeps working until you switch.
 
 ## Why Snapback
 
@@ -42,7 +42,7 @@ Snapback runs on Linux and macOS, on x86-64 and ARM64. One command installs it, 
 old one:
 
 ```bash
-curl -fsSL https://github.com/DevWizardHQ/snapback/releases/download/v2.0.0-beta.1/install.sh | sudo sh -s -- 2.0.0-beta.1
+curl -fsSL https://github.com/DevWizardHQ/snapback/releases/latest/download/install.sh | sudo sh
 ```
 
 It checks the download, puts one program in `/usr/local/bin`, and opens the setup. On systems where `sudo` does not look in
@@ -54,7 +54,8 @@ for you. It shows each command and asks before it runs one.
 **For one user only,** leave out `sudo`. Snapback then goes to `~/bin`, keeps its settings in `~/.snapback`, and backs up
 what that user can read.
 
-**To read the script first,** download it, look at it, and run `sudo sh install.sh 2.0.0-beta.1`.
+**To read the script first,** download it, look at it, and run `sudo sh install.sh`. To install a certain
+version, add it: `sudo sh install.sh 2.0.0`.
 
 <details>
 <summary><b>Install by hand</b></summary>
@@ -80,7 +81,7 @@ version 1 alone until you [switch](#upgrading-from-v1).
 With [Go](https://go.dev/dl/). Such a program does not update itself.
 
 ```bash
-git clone --branch v2 https://github.com/DevWizardHQ/snapback.git
+git clone https://github.com/DevWizardHQ/snapback.git
 cd snapback
 go build ./cmd/snapback
 sudo install snapback /usr/local/bin/
@@ -500,7 +501,7 @@ sudo snapback prune main --v1 backup_2025-12-04_070152.zip
 
 ## Not there yet
 
-Planned for v2.0.0, and not in this version: Docker, MongoDB, Redis, SQLite, more than one destination per job, automatic
+Planned for later versions: Docker, MongoDB, Redis, SQLite, more than one destination per job, automatic
 restore tests, commands before and after a backup, and Telegram and email notifications.
 
 ## Community

@@ -46,7 +46,7 @@ installs, updates, rolls back and uninstalls Snapback in a container.
 | `internal/manage` | The rules for changing settings, shared by commands and interface |
 | `internal/ui` | The terminal interface |
 | `internal/v1` | Reads v1 settings and ZIP files |
-| `scripts/install.sh` | The install command |
+| `install.sh` | The install command |
 | `test/e2e` | Drives the built program |
 | `test/install` | Installs and updates it on real distributions |
 
@@ -59,14 +59,14 @@ installs, updates, rolls back and uninstalls Snapback in a container.
 
 ## Making a release
 
-For maintainers. First set the version in the install command of the README. If the change adds a key to `config.toml` or
+For maintainers. If the change adds a key to `config.toml` or
 `secrets.toml`, `config.CurrentVersion` must be one higher than in the last release; `snapback rollback` depends on it.
 
 Push a tag, and the [Release workflow](.github/workflows/release.yml) runs every test, builds the
 programs, publishes the GitHub release with checksums, and adds the notes to `CHANGELOG.md`.
 
 ```bash
-git tag v2.0.0
+git tag -a v2.0.0   # first line: the version; the text below it opens the release notes
 git push origin v2.0.0
 ```
 

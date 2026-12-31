@@ -83,7 +83,7 @@ func newServer(t *testing.T, releases ...testkit.Release) *server {
 		releases = []testkit.Release{standIn("2.0.1")}
 	}
 	s.github = testkit.NewGitHub(t, releases...)
-	b, err := os.ReadFile("../../scripts/install.sh")
+	b, err := os.ReadFile("../../install.sh")
 	must(t, err)
 	s.script = string(b)
 	for _, r := range [][2]string{{"site=https://github.com/DevWizardHQ/snapback", "site=" + s.github.URL}, {"root_folder=/usr/local/bin", "root_folder=" + s.root},
@@ -201,7 +201,7 @@ func TestScriptInstalls(t *testing.T) {
 	})
 	t.Run("a beta", func(t *testing.T) {
 		s := newServer(t, standIn("2.0.1-beta.1"))
-		s.refuses("add its version")
+		s.refuses("add a version")
 		s.has(s.bin())
 		s.ok("Snapback 2.0.1-beta.1 is installed", "2.0.1-beta.1")
 	})

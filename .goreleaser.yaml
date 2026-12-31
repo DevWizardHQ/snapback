@@ -15,7 +15,7 @@ archives:
 checksum:
   name_template: checksums.txt
   extra_files:
-    - glob: scripts/install.sh
+    - glob: install.sh
 
 changelog:
   use: github
@@ -35,7 +35,8 @@ changelog:
 release:
   prerelease: auto
   extra_files:
-    - glob: scripts/install.sh
+    - glob: install.sh
+  header: "{{ .TagBody }}"
   # The program shows its users only what stands before the mark.
   footer: |
     <!-- install -->
@@ -47,5 +48,5 @@ release:
 
     An installed Snapback 2 updates itself: `sudo snapback update`.
     {{ if not .Prerelease }}
-    `snapback update` of version 1 cannot install version 2; run the command above instead. Version 1 stays in charge until you switch.
+    `snapback update` of version 1 answers "Invalid script downloaded" and changes nothing; run the command above instead. Version 1 stays in charge until you switch.
     {{ end }}
