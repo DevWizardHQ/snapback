@@ -13,8 +13,8 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/manage"
 )
 
-var isTerminal = func(in io.Reader) bool {
-	f, ok := in.(*os.File)
+var isTerminal = func(stream any) bool {
+	f, ok := stream.(*os.File)
 	return ok && term.IsTerminal(int(f.Fd()))
 }
 

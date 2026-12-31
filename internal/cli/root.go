@@ -16,6 +16,7 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/engine"
 	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/paths"
+	"github.com/DevWizardHQ/snapback/internal/ui"
 )
 
 const (
@@ -27,6 +28,7 @@ const (
 
 var (
 	newEngine    = engine.New
+	openUI       = ui.Run
 	errCancelled = errors.New("cancelled, nothing was changed")
 	errReported  = errors.New("")
 )
@@ -95,7 +97,15 @@ func (a *app) root() *cobra.Command {
 		Use: "snapback", Short: "Back up databases and files, encrypted, to S3-compatible storage",
 		SilenceErrors: true, SilenceUsage: true, Args: cobra.NoArgs,
 		PersistentPreRun: func(*cobra.Command, []string) { a.started = true },
-		RunE:             func(c *cobra.Command, _ []string) error { return c.Help() },
+		RunE: func(c *cobra.Command, _ []string) error {
+			if !a.tty || !isTerminal(a.out) || os.Getenv("TERM") == "dumb" {
+				return c.Help()
+			}
+			if _, _, err := a.settings(); err != nil && !errors.Is(err, config.ErrNoConfig) {
+				return err
+			}
+			return openUI(c.Context(), a.m, a.in, a.out)
+		},
 	}
 	root.CompletionOptions.HiddenDefaultCmd = true
 	root.AddCommand(a.backupCmd(), a.listCmd(), a.downloadCmd(), a.verifyCmd(), a.pinCmd(true), a.pinCmd(false), a.pruneCmd(), a.restoreCmd(),

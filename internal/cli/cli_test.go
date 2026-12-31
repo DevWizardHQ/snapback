@@ -19,6 +19,7 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/crypt"
 	"github.com/DevWizardHQ/snapback/internal/engine"
+	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/paths"
 	"github.com/DevWizardHQ/snapback/internal/testkit"
 )
@@ -37,7 +38,7 @@ func newWorld(t *testing.T) *world {
 	oldEngine, oldTerminal := newEngine, isTerminal
 	t.Cleanup(func() { newEngine, isTerminal = oldEngine, oldTerminal })
 	newEngine = func(paths.Paths) (*engine.Engine, error) { return w.Engine() }
-	isTerminal = func(io.Reader) bool { return w.tty }
+	isTerminal = func(any) bool { return w.tty }
 	return w
 }
 
@@ -717,5 +718,31 @@ func TestActivateAfterUnprovenPassword(t *testing.T) {
 	w.ok("import-v1", "--activate")
 	if c, _ := w.Settings(); !c.Jobs["main"].Enabled || w.Run.Crontab == v1Cron {
 		t.Errorf("not activated: %+v", c.Jobs["main"])
+	}
+}
+
+func TestNoArgumentsOpensUI(t *testing.T) {
+	w := newWorld(t)
+	old, opened := openUI, 0
+	t.Cleanup(func() { openUI = old })
+	openUI = func(context.Context, *manage.Manager, io.Reader, io.Writer) error { opened++; return nil }
+	t.Setenv("TERM", "xterm")
+	if r := w.do(nil); r.code != 0 || opened != 0 || !strings.Contains(r.out, "Usage") {
+		t.Errorf("without a terminal: opened %d, %+v", opened, r)
+	}
+	w.tty = true
+	if r := w.do(nil); r.code != 0 || opened != 1 || r.out != "" {
+		t.Errorf("in a terminal: opened %d, %+v", opened, r)
+	}
+	broken := filepath.Join(w.Home, ".snapback", "config.toml")
+	must(t, os.MkdirAll(filepath.Dir(broken), 0o700))
+	must(t, os.WriteFile(broken, []byte("nonsense"), 0o600))
+	if r := w.do(nil); r.code != 1 || opened != 1 || r.err == "" {
+		t.Errorf("with broken settings: opened %d, %+v", opened, r)
+	}
+	must(t, os.Remove(broken))
+	t.Setenv("TERM", "dumb")
+	if r := w.do(nil); r.code != 0 || opened != 1 || !strings.Contains(r.out, "Usage") {
+		t.Errorf("dumb terminal: opened %d, %+v", opened, r)
 	}
 }
