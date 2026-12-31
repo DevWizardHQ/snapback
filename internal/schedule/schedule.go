@@ -80,19 +80,30 @@ func installCrontab(ctx context.Context, jobs map[string]config.Job, binary stri
 		}
 		return errors.New("crontab is not installed; install the cron package")
 	}
-	var out bytes.Buffer
-	if err := r.Run(ctx, runner.Cmd{Name: "crontab", Args: []string{"-l"}, Stdout: &out}); err != nil {
-		var exit *runner.ExitError
-		if !errors.As(err, &exit) || !strings.Contains(exit.Stderr, "no crontab") {
-			return fmt.Errorf("read the crontab: %w", err)
-		}
+	old, err := ReadCrontab(ctx, r)
+	if err != nil {
+		return err
 	}
-	old := out.String()
 	next, err := replaceBlock(old, list)
 	if err != nil || next == old {
 		return err
 	}
-	return r.Run(ctx, runner.Cmd{Name: "crontab", Args: []string{"-"}, Stdin: strings.NewReader(next)})
+	return WriteCrontab(ctx, r, next)
+}
+
+func ReadCrontab(ctx context.Context, r runner.Runner) (string, error) {
+	var out bytes.Buffer
+	if err := r.Run(ctx, runner.Cmd{Name: "crontab", Args: []string{"-l"}, Stdout: &out}); err != nil {
+		var exit *runner.ExitError
+		if !errors.As(err, &exit) || !strings.Contains(exit.Stderr, "no crontab") {
+			return "", fmt.Errorf("read the crontab: %w", err)
+		}
+	}
+	return out.String(), nil
+}
+
+func WriteCrontab(ctx context.Context, r runner.Runner, text string) error {
+	return r.Run(ctx, runner.Cmd{Name: "crontab", Args: []string{"-"}, Stdin: strings.NewReader(text)})
 }
 
 func replaceBlock(text, list string) (string, error) {

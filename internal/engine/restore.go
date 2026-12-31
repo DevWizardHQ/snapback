@@ -15,6 +15,8 @@ import (
 	"github.com/DevWizardHQ/snapback/internal/crypt"
 	"github.com/DevWizardHQ/snapback/internal/dbdump"
 	"github.com/DevWizardHQ/snapback/internal/manifest"
+	"github.com/DevWizardHQ/snapback/internal/storage"
+	"github.com/DevWizardHQ/snapback/internal/v1"
 )
 
 var (
@@ -26,6 +28,7 @@ type RestoreRequest struct {
 	Location              Location
 	ID, LocalFile         string
 	Opener                *crypt.Opener
+	ZipPassword           string
 	Databases             []DBTarget
 	Files                 []string
 	Dir                   string
@@ -115,50 +118,24 @@ func (e *Engine) Restore(ctx context.Context, r RestoreRequest) (RestoreResult, 
 
 func (e *Engine) restore(ctx context.Context, c config.Config, sec config.Secrets, r RestoreRequest, work string) (RestoreResult, error) {
 	var res RestoreResult
-	var items []manifest.Item
-	var entry Entry
-	var p place
-	file := r.LocalFile
-	if file == "" {
-		var err error
-		if p, err = e.openLoaded(c, sec, r.Location); err != nil {
-			return res, err
-		}
-		list, err := e.list(ctx, p)
-		if err != nil {
-			return res, err
-		}
-		if entry, err = list.find(r.ID); err != nil {
-			return res, err
-		}
-		items = entry.Databases
-	}
-	open, err := e.restoreOpener(sec, r, entry)
+	b, err := e.locate(ctx, c, sec, r)
 	if err != nil {
 		return res, err
 	}
-	var meta archive.Meta
-	if file != "" {
-		if meta, err = readMeta(file, open); err != nil {
-			return res, err
-		}
-		for _, d := range meta.Databases {
-			items = append(items, manifest.Item{Source: d.Source, Name: d.Name})
-		}
-	}
-	targets, err := e.targets(ctx, c, sec, r, items, work)
+	targets, err := e.targets(ctx, c, sec, r, b.items, work)
 	if err != nil {
 		return res, err
 	}
-	if file == "" {
-		if file, err = e.fetchEntry(ctx, p, entry, work); err != nil {
-			return res, err
-		}
-		if meta, err = readMeta(file, open); err != nil {
+	if b.file == "" {
+		if b.file, err = b.fetch(work); err != nil {
 			return res, err
 		}
 	}
-	if err := e.extractDumps(ctx, file, open, targets, meta); err != nil {
+	meta, err := b.meta()
+	if err != nil {
+		return res, err
+	}
+	if err := e.extractDumps(ctx, b, targets, meta); err != nil {
 		return res, err
 	}
 	if err := e.roles(ctx, targets, r.CreateRoles); err != nil {
@@ -178,11 +155,87 @@ func (e *Engine) restore(ctx context.Context, c config.Config, sec config.Secret
 		res.Databases = append(res.Databases, d)
 	}
 	if len(r.Files) > 0 && ctx.Err() == nil {
-		if err := e.restoreFiles(ctx, file, open, r, &res); err != nil {
+		if err := e.restoreFiles(ctx, b, r, &res); err != nil {
 			failed = append(failed, fmt.Errorf("files: %w", err))
 		}
 	}
 	return res, errors.Join(failed...)
+}
+
+// contents is one backup, from storage or a local file, new or v1.
+type contents struct {
+	file     string
+	items    []manifest.Item
+	fetch    func(dir string) (string, error)
+	opener   crypt.Opener
+	zip      bool
+	password string
+}
+
+func isZip(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".zip") }
+
+func (e *Engine) locate(ctx context.Context, c config.Config, sec config.Secrets, r RestoreRequest) (*contents, error) {
+	b := &contents{file: r.LocalFile, zip: isZip(r.LocalFile + r.ID)}
+	if b.zip {
+		b.password = r.ZipPassword
+		if b.password == "" {
+			b.password = sec.V1Zip[r.Location.Job]
+		}
+		e.Redactor.Add(b.password)
+	}
+	var entry Entry
+	if r.LocalFile == "" {
+		p, err := e.openLoaded(c, sec, r.Location)
+		if err != nil {
+			return nil, err
+		}
+		list, err := e.list(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		if b.zip {
+			i := slices.IndexFunc(list.V1, func(o storage.Object) bool { return o.Name == r.ID })
+			if i < 0 {
+				return nil, fmt.Errorf("v1 backup %q does not exist", r.ID)
+			}
+			b.fetch = func(dir string) (string, error) { return e.fetchV1(ctx, p, list.V1[i], dir) }
+			return b, nil
+		}
+		if entry, err = list.find(r.ID); err != nil {
+			return nil, err
+		}
+		b.items = entry.Databases
+		b.fetch = func(dir string) (string, error) { return e.fetchEntry(ctx, p, entry, dir) }
+	}
+	if !b.zip {
+		var err error
+		if b.opener, err = e.restoreOpener(sec, r, entry); err != nil {
+			return nil, err
+		}
+	}
+	if b.file == "" {
+		return b, nil
+	}
+	meta, err := b.meta()
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range meta.Databases {
+		b.items = append(b.items, manifest.Item{Source: d.Source, Name: d.Name})
+	}
+	return b, nil
+}
+
+func (e *Engine) fetchV1(ctx context.Context, p place, o storage.Object, dir string) (string, error) {
+	if err := needSpace(dir, o.Size, "the backup"); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, o.Name)
+	e.step("download", o.Name)
+	if err := p.store.Download(ctx, o.Name, path, e.progress("download", o.Name)); err != nil {
+		return "", fmt.Errorf("download: %w", err)
+	}
+	return path, nil
 }
 
 func (e *Engine) restoreOpener(sec config.Secrets, r RestoreRequest, entry Entry) (crypt.Opener, error) {
@@ -197,22 +250,37 @@ func (e *Engine) restoreOpener(sec config.Secrets, r RestoreRequest, entry Entry
 	return crypt.Opener{}, ErrNeedKey
 }
 
-func readMeta(file string, o crypt.Opener) (archive.Meta, error) {
-	f, err := os.Open(file)
+func (b *contents) meta() (archive.Meta, error) {
+	var m archive.Meta
+	if b.zip {
+		names, _, err := v1.List(b.file)
+		for _, n := range names {
+			m.Databases = append(m.Databases, archive.DBMeta{Name: n})
+		}
+		return m, err
+	}
+	f, err := os.Open(b.file)
 	if err != nil {
-		return archive.Meta{}, err
+		return m, err
 	}
 	defer f.Close()
-	return archive.ReadMeta(f, o)
+	return archive.ReadMeta(f, b.opener)
 }
 
-func readArchive(ctx context.Context, file string, o crypt.Opener, x archive.Extract) ([]string, error) {
-	f, err := os.Open(file)
+func (b *contents) read(ctx context.Context, x archive.Extract) ([]string, error) {
+	if b.zip {
+		warnings, err := v1.ReadZip(ctx, b.file, b.password, x)
+		if b.password == "" && errors.Is(err, v1.ErrPassword) {
+			err = ErrNeedKey
+		}
+		return warnings, err
+	}
+	f, err := os.Open(b.file)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return archive.Read(ctx, f, o, x)
+	return archive.Read(ctx, f, b.opener, x)
 }
 
 // targets connects to every server and refuses what cannot work, before anything is downloaded.
@@ -226,6 +294,10 @@ func (e *Engine) targets(ctx context.Context, c config.Config, sec config.Secret
 		found := slices.DeleteFunc(slices.Clone(items), func(m manifest.Item) bool {
 			return m.Name != d.Database || d.Source != "" && m.Source != d.Source
 		})
+		if len(found) == 0 && items == nil && isZip(r.ID) {
+			// A v1 ZIP has no manifest; its contents are known only after the download.
+			found = []manifest.Item{{Name: d.Database}}
+		}
 		if len(found) == 0 {
 			return nil, fmt.Errorf("database %q is not in this backup", d.Database)
 		}
@@ -258,10 +330,11 @@ func (e *Engine) targetConn(c config.Config, sec config.Secrets, job string, d D
 		e.Redactor.Add(conn.Password)
 		return conn, nil
 	}
-	for _, s := range c.Jobs[job].Sources {
-		if s.Name == d.Source && !s.IsFiles() {
-			return sourceConn(sec, job, s, work), nil
-		}
+	dbs := slices.DeleteFunc(slices.Clone(c.Jobs[job].Sources), func(s config.Source) bool {
+		return s.IsFiles() || d.Source != "" && s.Name != d.Source
+	})
+	if len(dbs) == 1 {
+		return sourceConn(sec, job, dbs[0], work), nil
 	}
 	return dbdump.Conn{}, fmt.Errorf("no database connection is saved for source %q; enter one", d.Source)
 }
@@ -297,7 +370,7 @@ func (e *Engine) checkTarget(ctx context.Context, t *target) error {
 	return err
 }
 
-func (e *Engine) extractDumps(ctx context.Context, file string, o crypt.Opener, targets []*target, meta archive.Meta) error {
+func (e *Engine) extractDumps(ctx context.Context, b *contents, targets []*target, meta archive.Meta) error {
 	dumps := map[string]string{}
 	for _, t := range targets {
 		key := t.Source + "/" + t.Database
@@ -311,15 +384,15 @@ func (e *Engine) extractDumps(ctx context.Context, file string, o crypt.Opener, 
 		}
 		t.meta = meta.Databases[i]
 	}
-	e.step("verify", filepath.Base(file))
-	_, err := readArchive(ctx, file, o, archive.Extract{Dumps: dumps})
+	e.step("verify", filepath.Base(b.file))
+	_, err := b.read(ctx, archive.Extract{Dumps: dumps})
 	return err
 }
 
 func (e *Engine) roles(ctx context.Context, targets []*target, create bool) error {
 	var all []string
 	for _, t := range targets {
-		if family(t.meta.Type) != family(t.kind) {
+		if t.meta.Type != "" && family(t.meta.Type) != family(t.kind) {
 			return fmt.Errorf("%s is a %s backup and cannot be loaded into %s", t.Database, t.meta.Type, t.kind)
 		}
 		roles, err := t.driver.MissingRoles(ctx, t.meta)
@@ -435,7 +508,7 @@ func safetyNote(file string) string {
 	return "; the old data is safe in " + file
 }
 
-func (e *Engine) restoreFiles(ctx context.Context, file string, o crypt.Opener, r RestoreRequest, res *RestoreResult) error {
+func (e *Engine) restoreFiles(ctx context.Context, b *contents, r RestoreRequest, res *RestoreResult) error {
 	dir := r.Dir
 	if r.InPlace {
 		dir = "/"
@@ -443,7 +516,7 @@ func (e *Engine) restoreFiles(ctx context.Context, file string, o crypt.Opener, 
 		return err
 	}
 	e.step("files", dir)
-	warnings, err := readArchive(ctx, file, o, archive.Extract{Files: r.Files, Dir: dir, Chown: e.Paths.Root})
+	warnings, err := b.read(ctx, archive.Extract{Files: r.Files, Dir: dir, Chown: e.Paths.Root})
 	res.Warnings = append(res.Warnings, warnings...)
 	if err == nil {
 		res.Files = r.Files

@@ -378,3 +378,41 @@ func TestRestorePasswordJobNeedsNoInput(t *testing.T) {
 		t.Error("not an age file")
 	}
 }
+
+func TestV1ZipRestore(t *testing.T) {
+	x, _ := seeded(t, func(c *config.Config, s *config.Secrets) {
+		jobOf(c, func(j *config.Job) { j.V1Prefix = "old" })
+		s.V1Zip = map[string]string{"shop": "testpass123"}
+	})
+	b, err := os.ReadFile("../v1/testdata/full.zip")
+	must(t, err)
+	const name = "old_2026-01-01_020000.zip"
+	x.store.set(name, b)
+	r := RestoreRequest{Location: Location{Job: "shop"}, ID: name, Databases: []DBTarget{{Database: "shop", As: "from_v1"}},
+		Files: []string{"/var/www/html/hard.html"}, Dir: t.TempDir()}
+	_, err = x.Restore(ctx, r)
+	must(t, err)
+	if len(x.db.data["from_v1"]) != 62893 {
+		t.Errorf("loaded %d bytes", len(x.db.data["from_v1"]))
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.Dir, "var/www/html/hard.html")); string(b) != "hello v1" {
+		t.Errorf("got %q", b)
+	}
+	x.workIsEmpty()
+
+	r = RestoreRequest{LocalFile: "../v1/testdata/full.zip", Databases: []DBTarget{{Database: "my blog", As: "b", Conn: &dbdump.Conn{Type: "mysql"}}}}
+	if _, err := x.Restore(ctx, r); !errors.Is(err, ErrNeedKey) {
+		t.Errorf("got %v", err)
+	}
+	r.ZipPassword = "wrong"
+	if _, err := x.Restore(ctx, r); !errors.Is(err, crypt.ErrWrongKey) {
+		t.Errorf("got %v", err)
+	}
+	r.ZipPassword = "testpass123"
+	_, err = x.Restore(ctx, r)
+	must(t, err)
+	r.Location, r.LocalFile, r.ID = Location{Job: "shop"}, "", "old_2020-01-01_020000.zip"
+	if _, err := x.Restore(ctx, r); err == nil {
+		t.Error("a v1 backup that is not listed was accepted")
+	}
+}

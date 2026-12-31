@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/DevWizardHQ/snapback/internal/crypt"
@@ -88,24 +89,11 @@ func Read(ctx context.Context, r io.Reader, o crypt.Opener, e Extract) (warnings
 		return nil, err
 	}
 	defer closeFn()
-	x := &extractor{Extract: e, missing: map[string]bool{}}
-	for k := range e.Dumps {
-		x.missing["database "+k] = true
+	x, err := newExtractor(e)
+	if err != nil {
+		return nil, err
 	}
-	x.Files = nil
-	for _, f := range e.Files {
-		f = path.Clean(f)
-		x.Files = append(x.Files, f)
-		if f != "/" {
-			x.missing[f] = true
-		}
-	}
-	if len(e.Files) > 0 {
-		if x.root, err = os.OpenRoot(e.Dir); err != nil {
-			return nil, err
-		}
-		defer x.root.Close()
-	}
+	defer x.close()
 	for first := true; ; first = false {
 		h, err := tr.Next()
 		if err == io.EOF && !first {
@@ -130,13 +118,72 @@ func Read(ctx context.Context, r io.Reader, o crypt.Opener, e Extract) (warnings
 	if _, err := io.Copy(io.Discard, rest); err != nil {
 		return x.warnings, damaged(err)
 	}
+	return x.warnings, x.finish()
+}
+
+// ReadTar restores files from a plain tar whose names have lost their leading slash.
+func ReadTar(ctx context.Context, r io.Reader, e Extract) (warnings []string, err error) {
+	x, err := newExtractor(e)
+	if err != nil {
+		return nil, err
+	}
+	defer x.close()
+	tr := tar.NewReader(contextReader{ctx, r})
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return x.warnings, x.finish()
+		}
+		if err != nil {
+			return x.warnings, damaged(err)
+		}
+		h.Name = filesRoot + strings.TrimLeft(strings.TrimPrefix(h.Name, "./"), "/")
+		switch h.Typeflag {
+		case tar.TypeReg, tar.TypeDir, tar.TypeSymlink, tar.TypeLink:
+		default:
+			x.warnings = append(x.warnings, h.Name+": special file left out")
+			continue
+		}
+		if err := x.entry(h, tr); err != nil {
+			return x.warnings, err
+		}
+	}
+}
+
+func newExtractor(e Extract) (*extractor, error) {
+	x := &extractor{Extract: e, missing: map[string]bool{}}
+	for k := range e.Dumps {
+		x.missing["database "+k] = true
+	}
+	x.Files = nil
+	for _, f := range e.Files {
+		f = path.Clean(f)
+		x.Files = append(x.Files, f)
+		if f != "/" {
+			x.missing[f] = true
+		}
+	}
+	var err error
+	if len(e.Files) > 0 {
+		x.root, err = os.OpenRoot(e.Dir)
+	}
+	return x, err
+}
+
+func (x *extractor) close() {
+	if x.root != nil {
+		_ = x.root.Close()
+	}
+}
+
+func (x *extractor) finish() error {
 	if err := x.finishDirs(); err != nil {
-		return x.warnings, err
+		return err
 	}
 	for name := range x.missing {
-		return x.warnings, fmt.Errorf("%s is not in this backup", name)
+		return fmt.Errorf("%s is not in this backup", name)
 	}
-	return x.warnings, nil
+	return nil
 }
 
 type extractor struct {
@@ -160,7 +207,7 @@ func (x *extractor) entry(h *tar.Header, r io.Reader) error {
 		return fmt.Errorf("the backup contains an unsafe path %q", h.Name)
 	}
 	switch h.Typeflag {
-	case tar.TypeReg, tar.TypeDir, tar.TypeSymlink:
+	case tar.TypeReg, tar.TypeDir, tar.TypeSymlink, tar.TypeLink:
 	default:
 		return fmt.Errorf("the backup contains an unsupported entry %q", h.Name)
 	}
@@ -238,6 +285,8 @@ func (x *extractor) file(rel string, h *tar.Header, r io.Reader) error {
 			return x.root.Lchown(rel, h.Uid, h.Gid)
 		}
 		return nil
+	case tar.TypeLink:
+		return x.hardLink(rel, h)
 	}
 	tmp := path.Join(path.Dir(rel), ".snapback-"+rand.Text())
 	f, err := x.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -255,6 +304,21 @@ func (x *extractor) file(rel string, h *tar.Header, r io.Reader) error {
 		_ = x.root.Remove(tmp)
 	}
 	return err
+}
+
+func (x *extractor) hardLink(rel string, h *tar.Header) error {
+	from := strings.TrimLeft(strings.TrimPrefix(h.Linkname, "./"), "/")
+	if !x.wanted("/" + from) {
+		if slices.Contains(x.Files, "/"+rel) {
+			return fmt.Errorf("it is a hard link to /%s; restore that file too", from)
+		}
+		x.warnings = append(x.warnings, "/"+rel+": left out, because it is a hard link to /"+from)
+		return nil
+	}
+	if err := x.root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return x.root.Link(from, rel)
 }
 
 func (x *extractor) attributes(name string, h *tar.Header) error {
