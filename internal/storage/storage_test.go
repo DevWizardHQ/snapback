@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/runner"
@@ -124,6 +126,27 @@ func TestDeleteOfMissingFileWithOldRclone(t *testing.T) {
 	code = 1
 	if err := s3(t, "AWS", f).Delete(ctx, "x"); err == nil || !strings.Contains(err.Error(), "directory") {
 		t.Errorf("no answer: %v", err)
+	}
+}
+
+type stuckRunner struct{ fakeRunner }
+
+func (*stuckRunner) Run(ctx context.Context, _ runner.Cmd) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestSlowRcloneIsNotMissing(t *testing.T) {
+	old := versionTime
+	defer func() { versionTime = old }()
+	versionTime = 10 * time.Millisecond
+	if err := CheckTool(context.Background(), &stuckRunner{}); err != nil {
+		t.Errorf("a busy server: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := CheckTool(ctx, &stuckRunner{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped by the person: %v", err)
 	}
 }
 
