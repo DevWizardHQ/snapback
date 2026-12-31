@@ -196,35 +196,3 @@ func (m *Manager) SaveV1(_ context.Context, in *V1, password string) error {
 		return nil
 	})
 }
-
-// ActivateV1 lets the new job run instead of v1, and returns where the old settings are kept.
-func (m *Manager) ActivateV1(ctx context.Context, f v1.Found) (string, error) {
-	c, _, _, err := m.Settings()
-	if err != nil {
-		return "", err
-	}
-	j := c.Jobs[v1.JobName]
-	if !j.Encryption.Saved {
-		return "", fmt.Errorf("nobody has proved yet that the backup password is saved; make one with: snapback job edit %s --encryption password", v1.JobName)
-	}
-	if f.CronLine != "" && j.Schedule == "" {
-		return "", fmt.Errorf("v1 runs on a schedule, but job %s has none; set it with: snapback job edit %s --schedule \"0 2 * * *\". v1 stays in charge", v1.JobName, v1.JobName)
-	}
-	enable := func(on bool) error {
-		return m.changeJob(v1.JobName, func(j *config.Job) error { j.Enabled = on; return nil })
-	}
-	if err := enable(true); err != nil {
-		return "", err
-	}
-	if err := m.ApplySchedule(ctx); err != nil {
-		return "", errors.Join(err, enable(false), errors.New("v1 stays in charge"))
-	}
-	if err := v1.RemoveCronLine(ctx, f, m.Eng.Runner); err != nil {
-		return "", fmt.Errorf("the new job is active, but the v1 line is still in the crontab; remove it with: crontab -e: %w", err)
-	}
-	old := f.ConfigPath + ".v1"
-	if err := os.Chmod(f.ConfigPath, 0o600); err != nil {
-		return "", err
-	}
-	return old, os.Rename(f.ConfigPath, old)
-}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/engine"
+	"github.com/DevWizardHQ/snapback/internal/manage"
 	"github.com/DevWizardHQ/snapback/internal/storage"
 	"github.com/DevWizardHQ/snapback/internal/testkit"
 )
@@ -133,6 +134,25 @@ func TestV1Takeover(t *testing.T) {
 	must(t, err)
 	if st.Mode().Perm() != 0o600 || strings.Contains(w.Run.Crontab, ">>") || !strings.Contains(w.Run.Crontab, "0 4 * * *") || !u.job("main").Enabled {
 		t.Errorf("%v, crontab:\n%s", st.Mode(), w.Run.Crontab)
+	}
+}
+
+func TestV1TakeoverOfTheCommand(t *testing.T) {
+	w := testkit.New(t)
+	putV1(t, w, v1Cron)
+	dir := filepath.Join(w.Home, "bin")
+	must(t, os.MkdirAll(dir, 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "snapback"), []byte("#!/bin/bash\n# Snapback v1.0.2 - Database & Files Backup Tool\n"), 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "snapback-v2"), []byte(testkit.Program("2.0.0")), 0o755))
+	prepare = func(m *manage.Manager) {
+		m.Self, m.Binary = filepath.Join(dir, "snapback-v2"), filepath.Join(dir, "snapback")
+	}
+	t.Cleanup(func() { prepare = func(*manage.Manager) {} })
+	newUI(t, w).wait("Take over from Snapback 1").press("enter").wait("Import these settings?").press("enter").wait("s Switch now").press("s").wait("The command snapback starts this version now")
+	b, err := os.ReadFile(filepath.Join(dir, "snapback"))
+	must(t, err)
+	if _, gone := os.Stat(filepath.Join(dir, "snapback-v2")); gone == nil || string(b) != testkit.Program("2.0.0") || !strings.Contains(w.Run.Crontab, filepath.Join(dir, "snapback")+" backup main") {
+		t.Errorf("%s\n%s", b, w.Run.Crontab)
 	}
 }
 

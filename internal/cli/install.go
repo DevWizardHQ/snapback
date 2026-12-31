@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -20,6 +21,21 @@ func (a *app) selfCheckCmd() *cobra.Command {
 		}
 		fmt.Fprintln(a.out, "ok", engine.Version, config.CurrentVersion)
 		return nil
+	}}
+}
+
+// selfInstallCmd is what the install script starts after it checked the download.
+func (a *app) selfInstallCmd() *cobra.Command {
+	return &cobra.Command{Use: "self-install <folder>", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := filepath.Abs(args[0])
+		if err != nil {
+			return err
+		}
+		placed, err := a.m.SelfInstall(c.Context(), dir)
+		if err == nil {
+			fmt.Fprintln(a.out, placed)
+		}
+		return err
 	}}
 }
 

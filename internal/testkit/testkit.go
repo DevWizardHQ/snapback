@@ -240,7 +240,8 @@ type FakeRunner struct {
 	Crontab string
 	mu      sync.Mutex
 	missing []string
-	Rclone  string // its version, when it matters
+	Refuse  func(crontab string) bool // makes writing this crontab fail
+	Rclone  string                    // its version, when it matters
 }
 
 // Lack sets the programs that are not installed.
@@ -272,6 +273,9 @@ func (f *FakeRunner) Run(ctx context.Context, c runner.Cmd) error {
 		return err
 	}
 	b, err := io.ReadAll(c.Stdin)
+	if f.Refuse != nil && f.Refuse(string(b)) {
+		return errors.New("crontab: no access")
+	}
 	f.Crontab = string(b)
 	return err
 }

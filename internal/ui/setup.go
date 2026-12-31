@@ -416,11 +416,16 @@ func newV1Test(u *env, in *manage.V1, n *notice) screen {
 		}
 		o.Lines = append(o.Lines, "", inCharge)
 		o.Next = []choice{{"s", "Switch now", replace(newRun(u, "Take over from Snapback 1", "", func(ctx context.Context) (outcome, error) {
+			beside := u.m.Command() != "snapback"
 			old, err := u.m.ActivateV1(ctx, in.Found)
 			if err != nil {
 				return outcome{}, err
 			}
-			return outcome{Lines: []string{good("Snapback 2 is in charge: job " + v1.JobName), "  The old settings are kept in " + clean(old)},
+			lines := []string{good("Snapback 2 is in charge: job " + v1.JobName), "  The old settings are kept in " + clean(old)}
+			if beside {
+				lines = append(lines, "  The command snapback starts this version now.")
+			}
+			return outcome{Lines: lines,
 				Next: []choice{{"b", "Run a backup now", replace(newBackup(u, v1.JobName))}}}, nil
 		}))}}
 		return o, nil

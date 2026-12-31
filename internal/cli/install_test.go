@@ -139,6 +139,17 @@ func TestUninstallCommand(t *testing.T) {
 	}
 }
 
+func TestSelfInstallCommand(t *testing.T) {
+	w, _, _ := released(t)
+	dir := filepath.Join(w.Home, "other")
+	if r := w.ok("self-install", dir); r.out != filepath.Join(dir, "snapback")+"\n" {
+		t.Errorf("got %+v", r)
+	}
+	if r := w.do(nil, "self-install"); r.code != 2 {
+		t.Errorf("got %+v", r)
+	}
+}
+
 func TestUIStartsAgain(t *testing.T) {
 	w, program, _ := released(t)
 	w.tty = true

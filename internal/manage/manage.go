@@ -37,7 +37,7 @@ func New(eng *engine.Engine) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{Eng: eng, Binary: binary, Self: self, Updates: update.New(), Log: &Log{path: filepath.Join(eng.Paths.LogDir, "snapback.log"), limit: 10 << 20}}, nil
+	return &Manager{Eng: eng, Binary: cronName(binary), Self: self, Updates: update.New(), Log: &Log{path: filepath.Join(eng.Paths.LogDir, "snapback.log"), limit: 10 << 20}}, nil
 }
 
 func (m *Manager) Settings() (config.Config, config.Secrets, []string, error) {
@@ -64,7 +64,7 @@ func (m *Manager) ApplySchedule(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := schedule.Install(ctx, m.Eng.Paths, c.Jobs, m.Binary, m.Eng.Runner); err != nil {
+	if err := schedule.Install(ctx, m.Eng.Paths, c.Jobs, m.cronBinary(), m.Eng.Runner); err != nil {
 		return &scheduleError{err}
 	}
 	return nil

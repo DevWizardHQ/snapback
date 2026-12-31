@@ -92,20 +92,21 @@ func (in Install) swap(ctx context.Context, binary, file, version string) (err e
 }
 
 func putBack(from, binary string) error {
-	temp, err := copyBeside(from, filepath.Dir(binary))
+	temp, err := CopyBeside(from, filepath.Dir(binary))
 	if err != nil {
 		return err
 	}
 	return os.Rename(temp, binary)
 }
 
-func copyBeside(from, dir string) (string, error) {
+// CopyBeside makes a program with a temporary name in dir.
+func CopyBeside(from, dir string) (string, error) {
 	f, err := os.CreateTemp(dir, tempPrefix)
 	if err != nil {
 		return "", needsRights(err)
 	}
 	_ = f.Close()
-	if err := copyFile(from, f.Name(), 0o755); err != nil {
+	if err := CopyFile(from, f.Name(), 0o755); err != nil {
 		_ = os.Remove(f.Name())
 		return "", err
 	}
@@ -134,11 +135,11 @@ func (in Install) keep(ctx context.Context, binary string) (undo func(ok bool), 
 	if err != nil {
 		return nil, err
 	}
-	if err := errors.Join(copyFile(binary, filepath.Join(fresh, program), 0o700), config.WriteFile(filepath.Join(fresh, "info.json"), info)); err != nil {
+	if err := errors.Join(CopyFile(binary, filepath.Join(fresh, program), 0o700), config.WriteFile(filepath.Join(fresh, "info.json"), info)); err != nil {
 		return nil, err
 	}
 	for _, f := range in.settings() {
-		if err := copyFile(f, filepath.Join(fresh, filepath.Base(f)), 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := CopyFile(f, filepath.Join(fresh, filepath.Base(f)), 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 	}
@@ -193,7 +194,7 @@ func (in Install) Rollback(ctx context.Context) (settingsReplaced bool, err erro
 		if s == nil {
 			return errors.New("no earlier version is kept, so there is nothing to go back to")
 		}
-		file, err := copyBeside(in.kept(program), filepath.Dir(binary))
+		file, err := CopyBeside(in.kept(program), filepath.Dir(binary))
 		if err != nil {
 			return err
 		}
@@ -244,14 +245,15 @@ func (in Install) oldSettings(version string) (undo func() error, err error) {
 		} else if err == nil {
 			undone = append(undone, func() error { return os.Rename(aside, f) })
 		}
-		if err := copyFile(in.kept(filepath.Base(f)), f, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := CopyFile(in.kept(filepath.Base(f)), f, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, errors.Join(err, undo())
 		}
 	}
 	return undo, nil
 }
 
-func copyFile(from, to string, mode fs.FileMode) error {
+// CopyFile returns after the copy is on the disk.
+func CopyFile(from, to string, mode fs.FileMode) error {
 	in, err := os.Open(from)
 	if err != nil {
 		return err

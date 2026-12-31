@@ -299,7 +299,7 @@ func (a *app) importV1(ctx context.Context, file string, activate bool, password
 	}
 	if in.Taken {
 		if !activate {
-			return fmt.Errorf("v1 is already imported as job %s; go on with: snapback import-v1 --activate", v1.JobName)
+			return fmt.Errorf("v1 is already imported as job %s; go on with: %s import-v1 --activate", v1.JobName, a.m.Command())
 		}
 		return a.takeOver(ctx, in.Found, activate)
 	}
@@ -320,17 +320,21 @@ func (a *app) importV1(ctx context.Context, file string, activate bool, password
 
 func (a *app) takeOver(ctx context.Context, found v1.Found, activate bool) error {
 	if !a.runChecks(ctx, v1.JobName, true) {
-		return fmt.Errorf("the settings are imported, but the test failed; v1 stays in charge. Correct them with: snapback job edit %s", v1.JobName)
+		return fmt.Errorf("the settings are imported, but the test failed; v1 stays in charge. Correct them with: %s job edit %s", a.m.Command(), v1.JobName)
 	}
 	if !activate {
-		a.say("The v1 settings are imported as job %s. v1 stays in charge until you run: snapback import-v1 --activate", v1.JobName)
+		a.say("The v1 settings are imported as job %s. v1 stays in charge until you run: %s import-v1 --activate", v1.JobName, a.m.Command())
 		return nil
 	}
+	beside := a.m.Command() != "snapback"
 	old, err := a.m.ActivateV1(ctx, found)
 	if err != nil {
 		return err
 	}
 	a.say("Job %s has taken over from v1. The old settings are kept in %s", v1.JobName, old)
+	if beside {
+		a.say("The command snapback starts this version now")
+	}
 	if c, _, err := a.settings(); err == nil && c.Jobs[v1.JobName].Schedule == "" {
 		a.warn("v1 had no cron line, so the job has no schedule; set one with: snapback job edit %s --schedule \"0 2 * * *\"", v1.JobName)
 	}
