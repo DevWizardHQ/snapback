@@ -21,7 +21,7 @@ fetch() {
   if has curl; then
     curl -fsSL --proto '=https' --connect-timeout 20 --speed-limit 1 --speed-time 60 "$1" -o "$2" || return 1
   else
-    wget -q -T 60 "$1" -O "$2" || return 1
+    wget -q -t 2 -T 60 "$1" -O "$2" || return 1
   fi
   [ -s "$2" ]
 }

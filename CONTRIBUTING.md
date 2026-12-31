@@ -66,7 +66,7 @@ Push a tag, and the [Release workflow](.github/workflows/release.yml) runs every
 programs, publishes the GitHub release with checksums, and adds the notes to `CHANGELOG.md`.
 
 ```bash
-git tag -a v2.0.0   # first line: the version; the text below it opens the release notes
+git tag -a v2.0.0 --cleanup=whitespace -F notes.md   # the version, an empty line, then what opens the release notes
 git push origin v2.0.0
 ```
 

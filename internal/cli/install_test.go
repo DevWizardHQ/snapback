@@ -173,10 +173,12 @@ func TestSudoHint(t *testing.T) {
 	for _, c := range []struct {
 		root bool
 		user string
+		self string
 		want string
-	}{{true, "ann", "sudo snapback rollback"}, {true, "", "snapback rollback"}, {false, "", "snapback rollback"}} {
+	}{{true, "ann", "/b/snapback", "sudo snapback rollback"}, {true, "", "/b/snapback", "snapback rollback"}, {false, "", "/b/snapback", "snapback rollback"},
+		{true, "ann", "/b/snapback-v2", "sudo snapback-v2 rollback"}} {
 		t.Setenv("SUDO_USER", c.user)
-		a := &app{eng: &engine.Engine{Paths: paths.Paths{Root: c.root}}}
+		a := &app{m: &manage.Manager{Self: c.self}, eng: &engine.Engine{Paths: paths.Paths{Root: c.root}}}
 		if got := a.typed("rollback"); got != c.want {
 			t.Errorf("%+v: %s", c, got)
 		}

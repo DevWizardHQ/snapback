@@ -62,9 +62,9 @@ func (a *app) missingToolsCmd() *cobra.Command {
 // typed is the command as this person has to type it.
 func (a *app) typed(command string) string {
 	if a.eng.Paths.Root && os.Getenv("SUDO_USER") != "" {
-		return "sudo snapback " + command
+		return "sudo " + a.m.Command() + " " + command
 	}
-	return "snapback " + command
+	return a.m.Command() + " " + command
 }
 
 func (a *app) updateCmd() *cobra.Command {
