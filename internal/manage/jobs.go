@@ -207,6 +207,19 @@ func (m *Manager) Databases(ctx context.Context, conn dbdump.Conn) (names []stri
 	return d.List(ctx)
 }
 
+func (m *Manager) HasDocker() bool { return m.Eng.Runner.Look(dbdump.Docker) == nil }
+
+// Containers lists the running containers of databases. Their passwords are kept out of every message.
+func (m *Manager) Containers(ctx context.Context) ([]dbdump.Container, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	all, err := dbdump.Containers(ctx, m.Eng.Runner)
+	for _, c := range all {
+		m.Eng.Redactor.Add(c.Password)
+	}
+	return all, err
+}
+
 // Unlock makes an opener from a private key or a password.
 func Unlock(text string) (crypt.Opener, error) {
 	if strings.Contains(text, "AGE-SECRET-KEY-") {

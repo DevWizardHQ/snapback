@@ -15,7 +15,9 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-const CurrentVersion = 1
+const CurrentVersion = 2
+
+var containerRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 var nameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
@@ -177,7 +179,26 @@ func (c Config) validateJob(j Job) error {
 
 func (s Source) validate() error {
 	switch s.Type {
-	case "mysql", "mariadb", "postgresql":
+	case "mysql", "mariadb", "postgresql", "mongodb", "redis", "sqlite":
+		if s.Container != "" && !containerRule.MatchString(s.Container) {
+			return fmt.Errorf("container %q is not a valid name", s.Container)
+		}
+		if s.Type == "redis" {
+			if !s.All || len(s.Databases) > 0 {
+				return errors.New("Redis can only be backed up as a whole")
+			}
+			return nil
+		}
+		if s.Type == "sqlite" {
+			if s.All || s.Container != "" || s.Host+s.Socket+s.User != "" || s.Port != 0 {
+				return errors.New("SQLite has only databases: the full paths of its files")
+			}
+			for _, p := range s.Databases {
+				if !filepath.IsAbs(p) {
+					return fmt.Errorf("database %q must be a full path", p)
+				}
+			}
+		}
 		if len(s.Databases) == 0 && !s.All {
 			return errors.New("databases: choose at least one, or all")
 		}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/DevWizardHQ/snapback/internal/config"
 	"github.com/DevWizardHQ/snapback/internal/crypt"
 	"github.com/DevWizardHQ/snapback/internal/dbdump"
 	"github.com/DevWizardHQ/snapback/internal/engine"
@@ -17,10 +18,11 @@ import (
 )
 
 type restoreFlags struct {
+	cmd *cobra.Command
 	locationFlags
 	databases                                  []string
 	overwrite, createRoles, noSafety, yes      bool
-	adminUser                                  string
+	adminUser, folder                          string
 	conn                                       dbdump.Conn
 	password, key, adminPassword, connPassword *secretFlags
 	req                                        engine.RestoreRequest
@@ -33,6 +35,7 @@ func (a *app) restoreCmd() *cobra.Command {
   snapback restore shop --db shop --overwrite
   snapback restore shop --files /var/www/html --to /tmp/restored
   snapback restore --file backup.tar.zst.age --key-file key.txt --files / --to out`}
+	f.cmd = c
 	fl := c.Flags()
 	f.locationFlags.add(c)
 	fl.StringVar(&f.req.ID, "backup", engine.Latest, "backup ID, or \"latest\" for the newest complete one")
@@ -46,7 +49,9 @@ func (a *app) restoreCmd() *cobra.Command {
 	f.adminPassword = (&secretFlags{name: "admin-password", what: "admin password"}).add(c)
 	f.password = (&secretFlags{name: "password", what: "backup password"}).add(c)
 	f.key = (&secretFlags{name: "key", what: "private key"}).add(c)
-	fl.StringVar(&f.conn.Type, "db-type", "", "restore into another server: mysql, mariadb or postgresql")
+	fl.StringVar(&f.conn.Type, "db-type", "", "restore into another server: "+databaseTypes)
+	fl.StringVar(&f.conn.Container, "db-container", "", "the Docker container it runs in")
+	fl.StringVar(&f.folder, "db-to", "", "write the databases as files into this folder, without a server")
 	fl.StringVar(&f.conn.Host, "db-host", "localhost", "its host")
 	fl.IntVar(&f.conn.Port, "db-port", 0, "its port")
 	fl.StringVar(&f.conn.Socket, "db-socket", "", "its socket")
@@ -81,7 +86,7 @@ func (a *app) restore(ctx context.Context, f *restoreFlags, args []string) error
 	}
 	for _, d := range f.databases {
 		t := engine.DBTarget{Database: d, Overwrite: f.overwrite}
-		if source, rest, ok := strings.Cut(d, "/"); ok {
+		if source, rest, ok := strings.Cut(d, "/"); ok && source != "" {
 			t.Source, t.Database = source, rest
 		}
 		if name, as, ok := strings.Cut(t.Database, ":"); ok {
@@ -90,6 +95,7 @@ func (a *app) restore(ctx context.Context, f *restoreFlags, args []string) error
 		if t.As == "" {
 			t.As = t.Database
 		}
+		t.Folder = f.folder
 		r.Databases = append(r.Databases, t)
 	}
 	if err := a.restoreSecrets(ctx, f); err != nil {
@@ -100,7 +106,9 @@ func (a *app) restore(ctx context.Context, f *restoreFlags, args []string) error
 	}
 	res, err := a.tryRestore(ctx, f)
 	for _, d := range res.Databases {
-		if d.Err == nil {
+		if d.File != "" {
+			a.say("Database %s is in %s", d.Target.Database, d.File)
+		} else if d.Err == nil {
 			a.say("Restored database %s as %s", d.Target.Database, d.Target.As)
 			if d.SafetyFile != "" {
 				a.say("  The data it replaced is kept for 7 days in %s", d.SafetyFile)
@@ -140,12 +148,17 @@ func (a *app) restoreSecrets(ctx context.Context, f *restoreFlags) error {
 		}
 	}
 	if f.conn.Type != "" {
-		if !slices.Contains([]string{"mysql", "mariadb", "postgresql"}, f.conn.Type) {
-			return usage("--db-type %q: use mysql, mariadb or postgresql", f.conn.Type)
+		if !slices.Contains(config.DatabaseTypes, f.conn.Type) {
+			return usage("--db-type %q: use one of %s", f.conn.Type, databaseTypes)
 		}
-		var err error
-		if f.conn.Password, err = f.connPassword.get(ctx, a); err != nil {
-			return err
+		if f.conn.Container != "" && !f.cmd.Flags().Changed("db-host") {
+			f.conn.Host = ""
+		}
+		if f.conn.User != "" || f.conn.Type == "redis" && f.connPassword.given() || !slices.Contains([]string{"mongodb", "redis", "sqlite"}, f.conn.Type) {
+			var err error
+			if f.conn.Password, err = f.connPassword.get(ctx, a); err != nil {
+				return err
+			}
 		}
 		for i := range r.Databases {
 			r.Databases[i].Conn = &f.conn
@@ -199,6 +212,10 @@ func (a *app) confirmRestore(ctx context.Context, f *restoreFlags) error {
 	}
 	fmt.Fprintf(a.errOut, "Restore from %s:\n", from)
 	for _, t := range f.req.Databases {
+		if t.Folder != "" {
+			fmt.Fprintf(a.errOut, "  database %s as a file in %s\n", t.Database, t.Folder)
+			continue
+		}
 		fmt.Fprintf(a.errOut, "  database %s as %s\n", t.Database, t.As)
 	}
 	for _, p := range f.req.Files {
@@ -208,11 +225,11 @@ func (a *app) confirmRestore(ctx context.Context, f *restoreFlags) error {
 		}
 		fmt.Fprintf(a.errOut, "  files %s to %s\n", p, to)
 	}
-	if !f.overwrite || len(f.req.Databases) == 0 {
+	if !f.overwrite || len(f.req.Databases) == 0 || f.folder != "" {
 		return a.confirm(ctx, false, "Go on?")
 	}
 	for _, t := range f.req.Databases {
-		text, err := a.ask(ctx, fmt.Sprintf("%s will be replaced and its users disconnected. Type its name to go on", t.As), false)
+		text, err := a.ask(ctx, fmt.Sprintf("%s will be replaced, and what uses it is disconnected; stop programs that have a SQLite file open. Type its name to go on", t.As), false)
 		if err != nil {
 			return err
 		}

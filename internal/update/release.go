@@ -32,6 +32,7 @@ var (
 
 var (
 	answerTime  = 15 * time.Second
+	errLimit    = errors.New("GitHub takes no more requests from this address for now; try again in an hour")
 	ErrOwnBuild = errors.New("this Snapback was not installed from a release, so it cannot update itself")
 )
 
@@ -39,6 +40,14 @@ type Release struct {
 	Version   string // without "v"
 	Notes     string // of every version since the installed one, newest first
 	Published time.Time
+}
+
+// Name is the version and, when it is known, the day it was published.
+func (r Release) Name() string {
+	if r.Published.IsZero() {
+		return r.Version
+	}
+	return r.Version + ", published " + r.Published.Format(time.DateOnly)
 }
 
 type Client struct {
@@ -89,6 +98,9 @@ func (c *Client) Newest(ctx context.Context, current string) (*Release, error) {
 		return nil, ErrOwnBuild
 	}
 	list, err := c.list(ctx)
+	if errors.Is(err, errLimit) {
+		return c.latest(ctx, current)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +119,35 @@ func (c *Client) Newest(ctx context.Context, current string) (*Release, error) {
 		notes = append(notes, r.Tag[1:], strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n")))
 	}
 	return &Release{Version: list[0].Tag[1:], Notes: strings.Join(notes, "\n\n"), Published: list[0].Published}, nil
+}
+
+// latest finds the newest release in the list of its files, which GitHub serves without a limit.
+func (c *Client) latest(ctx context.Context, current string) (*Release, error) {
+	limited, cancel := context.WithTimeout(ctx, answerTime)
+	defer cancel()
+	res, err := c.get(limited, c.Site+"/releases/latest/download/checksums.txt")
+	if err != nil {
+		return nil, offline(ctx, err)
+	}
+	defer res.Body.Close()
+	if status(res) != nil {
+		return nil, errLimit
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, listLimit))
+	if err != nil {
+		return nil, offline(ctx, err)
+	}
+	for _, name := range strings.Fields(string(b)) {
+		version, _, _ := strings.Cut(strings.TrimPrefix(name, "snapback_"), "_")
+		if name != c.archive(version) || !isRelease(version) {
+			continue
+		}
+		if !Newer(version, current) {
+			return nil, nil
+		}
+		return &Release{Version: version, Notes: "What is new: " + c.Site + "/releases"}, nil
+	}
+	return nil, errLimit
 }
 
 type answer struct {
@@ -155,7 +196,7 @@ func status(res *http.Response) error {
 	case http.StatusOK:
 		return nil
 	case http.StatusForbidden, http.StatusTooManyRequests:
-		return errors.New("GitHub takes no more requests from this address for now; try again in an hour")
+		return errLimit
 	}
 	return fmt.Errorf("GitHub answered %d; try again later", res.StatusCode)
 }

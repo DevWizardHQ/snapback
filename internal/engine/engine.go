@@ -104,7 +104,7 @@ func (e *Engine) workDir(c config.Config) string {
 
 func sourceConn(sec config.Secrets, job string, s config.Source, tempDir string) dbdump.Conn {
 	return dbdump.Conn{Type: s.Type, Host: s.Host, Port: s.Port, Socket: s.Socket, User: s.User,
-		Password: sec.Databases[job+"/"+s.Name], TempDir: tempDir}
+		Password: sec.Databases[job+"/"+s.Name], TempDir: tempDir, Container: s.Container, Known: s.Databases}
 }
 
 func locker(j config.Job, sec config.Secrets, name string) (crypt.Locker, error) {

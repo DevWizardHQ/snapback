@@ -37,6 +37,7 @@ type Source struct {
 	Host           string   `toml:"host,omitempty"`
 	Port           int      `toml:"port,omitempty"`
 	Socket         string   `toml:"socket,omitempty"`
+	Container      string   `toml:"container,omitempty"`
 	User           string   `toml:"user,omitempty"`
 	Databases      []string `toml:"databases,omitempty"`
 	All            bool     `toml:"all,omitempty"`
@@ -44,6 +45,9 @@ type Source struct {
 	Exclude        []string `toml:"exclude,omitempty"`
 	FollowSymlinks bool     `toml:"follow_symlinks,omitempty"`
 }
+
+// DatabaseTypes are the kinds of databases a source can have.
+var DatabaseTypes = []string{"mysql", "mariadb", "postgresql", "mongodb", "redis", "sqlite"}
 
 func (s Source) IsFiles() bool { return s.Type == "files" }
 

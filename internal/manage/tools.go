@@ -21,18 +21,21 @@ type packager struct {
 
 var packagers = []packager{
 	{"apt-get", "SUDOapt-get update && SUDOapt-get install -y ", map[string]string{"rclone": "rclone", "crontab": "cron",
-		"mysql": "default-mysql-client", "mariadb": "mariadb-client", "postgresql": "postgresql-client"}},
+		"mysql": "default-mysql-client", "mariadb": "mariadb-client", "postgresql": "postgresql-client", "redis": "redis-tools", "sqlite": "sqlite3"}},
 	{"dnf", "SUDOdnf install -y ", redHat},
 	{"yum", "SUDOyum install -y ", redHat},
-	{"apk", "SUDOapk add ", map[string]string{"rclone": "rclone", "mysql": "mysql-client", "mariadb": "mariadb-client", "postgresql": "postgresql-client"}},
+	{"apk", "SUDOapk add ", map[string]string{"rclone": "rclone", "mysql": "mysql-client", "mariadb": "mariadb-client", "postgresql": "postgresql-client",
+		"redis": "redis", "sqlite": "sqlite"}},
 	{"pacman", "SUDOpacman -S --noconfirm ", map[string]string{"rclone": "rclone", "crontab": "cronie",
-		"mysql": "mariadb-clients", "mariadb": "mariadb-clients", "postgresql": "postgresql"}},
+		"mysql": "mariadb-clients", "mariadb": "mariadb-clients", "postgresql": "postgresql", "redis": "valkey", "sqlite": "sqlite"}},
 	{"zypper", "SUDOzypper --non-interactive install ", map[string]string{"rclone": "rclone", "crontab": "cronie",
-		"mysql": "mariadb-client", "mariadb": "mariadb-client", "postgresql": "postgresql"}},
-	{"brew", "brew install ", map[string]string{"rclone": "rclone", "mysql": "mysql-client", "mariadb": "mariadb", "postgresql": "libpq"}},
+		"mysql": "mariadb-client", "mariadb": "mariadb-client", "postgresql": "postgresql", "redis": "redis", "sqlite": "sqlite3"}},
+	{"brew", "brew install ", map[string]string{"rclone": "rclone", "mysql": "mysql-client", "mariadb": "mariadb", "postgresql": "libpq", "redis": "redis",
+		"sqlite": "sqlite", "mongodb": "mongodb/brew/mongodb-database-tools mongosh"}},
 }
 
-var redHat = map[string]string{"rclone": "rclone", "crontab": "cronie", "mysql": "mysql", "mariadb": "mariadb", "postgresql": "postgresql"}
+var redHat = map[string]string{"rclone": "rclone", "crontab": "cronie", "mysql": "mysql", "mariadb": "mariadb", "postgresql": "postgresql",
+	"redis": "redis", "sqlite": "sqlite"}
 
 const rcloneInstaller = "curl -fsSL https://rclone.org/install.sh | SUDObash"
 
@@ -55,6 +58,12 @@ func (m *Manager) MissingTools(ctx context.Context, kinds ...string) (out []Tool
 
 func (m *Manager) MissingClients(kinds ...string) (out []Tool) {
 	for _, kind := range kinds {
+		if kind == dbdump.Docker {
+			if m.Eng.Runner.Look(kind) != nil {
+				out = append(out, Tool{kind, "docker is not installed", ""})
+			}
+			continue
+		}
 		d, err := dbdump.Open(dbdump.Conn{Type: kind}, m.Eng.Runner)
 		if err == nil {
 			err = d.Tools()

@@ -4,6 +4,7 @@ package testkit
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -204,7 +205,7 @@ func (f *FakeDB) List(ctx context.Context) ([]string, error) {
 }
 func (f *FakeDB) Size(context.Context, string) (int64, error) { return max(f.Bytes, 1), nil }
 func (f *FakeDB) Inspect(_ context.Context, db string) (archive.DBMeta, error) {
-	return archive.DBMeta{Name: db, Type: "mysql"}, nil
+	return archive.DBMeta{Name: db, Type: cmp.Or(f.Conn.Type, "mysql")}, nil
 }
 func (f *FakeDB) Dump(ctx context.Context, db string, w io.Writer) error {
 	_, err := io.WriteString(w, f.Data[db])
@@ -234,6 +235,12 @@ func (f *FakeDB) Load(ctx context.Context, db string, r io.Reader) error {
 	return err
 }
 
+// Container is what docker tells about one running container.
+func Container(name, image string, env ...string) string {
+	b, _ := json.Marshal([]any{map[string]any{"Name": "/" + name, "Config": map[string]any{"Image": image, "Env": env}}})
+	return string(b)
+}
+
 // FakeRunner stands in for the person's real crontab and for missing programs.
 type FakeRunner struct {
 	runner.Runner
@@ -242,6 +249,7 @@ type FakeRunner struct {
 	missing []string
 	Refuse  func(crontab string) bool // makes writing this crontab fail
 	Rclone  string                    // its version, when it matters
+	Docker  string                    // what docker tells about the running containers, as JSON
 }
 
 // Lack sets the programs that are not installed.
@@ -263,6 +271,13 @@ func (f *FakeRunner) Look(name string) error {
 func (f *FakeRunner) Run(ctx context.Context, c runner.Cmd) error {
 	if c.Name == "rclone" && slices.Equal(c.Args, []string{"version"}) {
 		_, err := fmt.Fprintf(c.Stdout, "rclone v%s\n- os/version: test\n", cmp.Or(f.Rclone, "1.76.1"))
+		return err
+	}
+	if c.Name == "docker" && f.Docker == "" {
+		return nil
+	}
+	if c.Name == "docker" {
+		_, err := io.WriteString(c.Stdout, map[bool]string{true: "id\n", false: f.Docker}[c.Args[0] == "ps"])
 		return err
 	}
 	if c.Name != "crontab" {

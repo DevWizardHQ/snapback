@@ -209,19 +209,24 @@ type restore struct {
 }
 
 type restoreValues struct {
-	Picked                           []string
-	How, HowThere                    string
-	Each, Names, Typed               []string // one for each database
-	Kind, Host, Port, User, Password string
-	FilesTo, Dir                     string
+	Picked                     []string
+	How, HowThere              string
+	Each, Names, Typed         []string // one for each database
+	Server                     dbKind
+	Host, Port, User, Password string
+	FilesTo, Dir, DumpDir      string
 }
 
 func (r *restore) form() screen {
 	n := len(r.databases)
-	r.v = restoreValues{How: "new", HowThere: "new", Each: make([]string, n), Names: make([]string, n), Typed: make([]string, n), Kind: "mysql", Host: "localhost",
+	r.v = restoreValues{How: "new", HowThere: "new", Each: make([]string, n), Names: make([]string, n), Typed: make([]string, n), Host: "localhost",
 		FilesTo: "folder"}
 	for i := range r.databases {
 		r.v.Picked, r.v.Each[i] = append(r.v.Picked, "d"+strconv.Itoa(i)), "new"
+	}
+	r.v.Server.set("mysql", "")
+	if n > 0 && r.kind(0) != "" {
+		r.v.Server.set(r.kind(0), "")
 	}
 	if n == 0 {
 		for i := range r.files {
@@ -234,8 +239,28 @@ func (r *restore) form() screen {
 		name += "-" + r.req.Location.Job
 	}
 	r.v.Dir = filepath.Join(dir, name)
+	r.v.DumpDir = r.v.Dir + "-databases"
 	return newForm(r.u, r.title, &r.v, r.pages(), func() tea.Cmd { r.fill(); return replace(r.run()) })
 }
+
+// kind is the type of a database in the backup. Backups before 2.2 do not name it, but its job may still be here.
+func (r *restore) kind(i int) string {
+	if r.databases[i].Type != "" {
+		return r.databases[i].Type
+	}
+	c, _, _, _ := r.u.m.Settings()
+	for _, s := range c.Jobs[r.req.Location.Job].Sources {
+		if s.Name == r.databases[i].Source && !s.IsFiles() {
+			return s.Type
+		}
+	}
+	return ""
+}
+
+// whole tells of a database that has no name of its own, so it can only replace the present one.
+func (r *restore) whole(i int) bool { return r.kind(i) == "redis" }
+
+func (r *restore) toFiles() bool { return r.v.How == "file" }
 
 func (r *restore) label(i int) string {
 	d := r.databases[i]
@@ -256,7 +281,7 @@ func (r *restore) picked(kind string) (out []int) {
 	return out
 }
 
-func (r *restore) elsewhere() bool { return !r.saved || r.v.How == "other" }
+func (r *restore) elsewhere() bool { return r.v.How == "other" }
 
 func (r *restore) replaces(i int) bool {
 	how := r.v.How
@@ -279,6 +304,9 @@ func (r *restore) exists(i int, name string) bool {
 
 // overwritten are the databases that lose what they hold now.
 func (r *restore) overwritten() (out []int) {
+	if r.toFiles() {
+		return nil
+	}
 	for _, i := range r.picked("d") {
 		if r.replaces(i) && r.exists(i, r.databases[i].Name) {
 			out = append(out, i)
@@ -288,6 +316,9 @@ func (r *restore) overwritten() (out []int) {
 }
 
 func (r *restore) renamed() (out []int) {
+	if r.toFiles() {
+		return nil
+	}
 	for _, i := range r.picked("d") {
 		if !r.replaces(i) {
 			out = append(out, i)
@@ -330,14 +361,28 @@ func (r *restore) suggest() {
 			taken[n] = true
 		}
 	}
+	how := &r.v.How
+	if r.elsewhere() {
+		how = &r.v.HowThere
+	}
 	for _, i := range r.picked("d") {
-		name := r.databases[i].Name
-		if taken[name] {
-			name += "_restored"
+		if r.whole(i) {
+			r.v.Each[i] = "replace"
+			if *how == "new" {
+				*how = "replace"
+			}
 		}
-		base := name
+		name, ext := r.databases[i].Name, ""
+		if strings.HasPrefix(name, "/") {
+			ext = filepath.Ext(name)
+		}
+		base := strings.TrimSuffix(name, ext)
+		if taken[name] {
+			base += "_restored"
+			name = base + ext
+		}
 		for n := 2; taken[name]; n++ {
-			name = base + "_" + strconv.Itoa(n)
+			name = base + "_" + strconv.Itoa(n) + ext
 		}
 		taken[name] = true
 		r.v.Names[i] = name
@@ -356,7 +401,10 @@ func (r *restore) pages() []page {
 				present = r.mine
 			}
 			found := slices.ContainsFunc(r.picked("d"), func(i int) bool { return slices.Contains(present[r.databases[i].Source], r.databases[i].Name) })
-			if !here || r.probeErr == nil {
+			if here && !r.saved {
+				return pick("How?", "", value, huh.NewOption("On a database server…", "other"), saveAsFile)
+			}
+			if (!here || r.probeErr == nil) && !slices.ContainsFunc(r.picked("d"), r.whole) {
 				options = append(options, huh.NewOption("As new databases; nothing is replaced", "new"))
 			}
 			if found {
@@ -366,7 +414,7 @@ func (r *restore) pages() []page {
 				options = append(options, huh.NewOption("Decide for each database", "each"))
 			}
 			if here {
-				options = append(options, huh.NewOption("On another database server…", "other"))
+				options = append(options, huh.NewOption("On another database server…", "other"), saveAsFile)
 			}
 			return pick("How?", "", value, options...)
 		})
@@ -386,23 +434,34 @@ func (r *restore) pages() []page {
 			}
 			return chooseMany("What should be restored?", &v.Picked, options)
 		}), check: r.probeSaved},
-		{skip: func() bool { return noDB() || !r.saved }, fields: how(&v.How, true), check: r.backHere, info: func() string {
+		{skip: noDB, fields: how(&v.How, true), check: r.backHere, info: func() string {
+			if !r.saved {
+				return "This server has no connection for these databases."
+			}
 			if r.probeErr != nil {
 				return bad(r.u.text(r.probeErr))
 			}
 			return "Into " + r.server()
 		}},
-		{title: "Database server", skip: func() bool { return noDB() || !r.elsewhere() }, info: func() string { return "It is used only for this restore, and not saved." },
-			fields: one(func() huh.Field { return serverKind(&v.Kind) })},
-		clientPage(r.u, &v.Kind, func() bool { return noDB() || !r.elsewhere() }),
-		{title: "Database server", skip: func() bool { return noDB() || !r.elsewhere() }, busy: "Connecting…", check: r.probeOther, fields: func() []huh.Field {
-			return connection(&v.Host, &v.Port, &v.User, &v.Password, "empty when the account has none")
+		{title: "Databases", skip: func() bool { return noDB() || !r.toFiles() }, fields: one(func() huh.Field {
+			return input("Folder", "each database becomes a file in it, not encrypted", &v.DumpDir, required("the folder"))
+		})},
+		v.Server.page(r.u, func() bool { return noDB() || !r.elsewhere() }),
+		v.Server.containerPage(func() bool { return noDB() || !r.elsewhere() }, func(c dbdump.Container) { v.User, v.Password = c.User, c.Password }),
+		clientPage(r.u, &v.Server.Client, func() bool { return noDB() || !r.elsewhere() }),
+		{title: "Database server", skip: func() bool { return noDB() || !r.elsewhere() }, busy: "Connecting…", check: r.probeOther, info: func() string {
+			return strings.TrimSpace(v.Server.info() + "\nIt is used only for this restore, and not saved.")
+		}, fields: func() []huh.Field {
+			return v.Server.fields(&v.Host, &v.Port, &v.User, &v.Password, "empty when the account has none")
 		}},
 		{skip: func() bool { return noDB() || !r.elsewhere() }, fields: how(&v.HowThere, false)},
 		{skip: func() bool { return noDB() || !r.each() }, fields: func() []huh.Field {
 			var out []huh.Field
 			for _, i := range r.picked("d") {
-				options := []huh.Option[string]{huh.NewOption("As a new database", "new")}
+				var options []huh.Option[string]
+				if !r.whole(i) {
+					options = append(options, huh.NewOption("As a new database", "new"))
+				}
 				if r.exists(i, r.databases[i].Name) {
 					options = append(options, huh.NewOption("Replace the present one", "replace"))
 				}
@@ -422,11 +481,11 @@ func (r *restore) pages() []page {
 			for _, i := range r.overwritten() {
 				names = append(names, r.label(i))
 			}
-			return warn(strings.Join(names, ", ") + " will be replaced and connected users are disconnected. A copy of the present data is kept on this server for 7 days.")
+			return warn(strings.Join(names, ", ") + " will be replaced and connected users are disconnected. " + r.stops() + "A copy of the present data is kept on this server for 7 days.")
 		}, fields: func() []huh.Field {
 			var out []huh.Field
 			for _, i := range r.overwritten() {
-				out = append(out, typeField(r.databases[i].Name, &v.Typed[i]))
+				out = append(out, typeField(filepath.Base(r.databases[i].Name), &v.Typed[i]))
 			}
 			return out
 		}},
@@ -445,6 +504,22 @@ func (r *restore) pages() []page {
 	}
 }
 
+var saveAsFile = huh.NewOption("As files; nothing is loaded into a server", "file")
+
+// stops says what else happens to these kinds of databases.
+func (r *restore) stops() string {
+	text := ""
+	for _, i := range r.overwritten() {
+		switch {
+		case r.whole(i):
+			return "Redis is stopped for a moment. "
+		case r.kind(i) == "sqlite":
+			text = "Stop the programs that use the file first. "
+		}
+	}
+	return text
+}
+
 func sizeNote(n int64) string {
 	if n == 0 {
 		return ""
@@ -461,9 +536,15 @@ func (r *restore) each() bool {
 
 func (r *restore) newDatabase(i int, name string) error {
 	name = strings.TrimSpace(name)
+	kind := r.kind(i)
+	if r.elsewhere() {
+		kind = r.v.Server.Type
+	}
 	switch {
 	case name == "":
 		return errors.New("the name is empty")
+	case kind == "sqlite" && fullPath(name) != nil:
+		return fullPath(name)
 	case r.exists(i, name):
 		return errors.New(clean(name) + " exists already; choose another name, or go back to replace it")
 	}
@@ -484,13 +565,21 @@ func (r *restore) probeSaved() job {
 	return func(ctx context.Context) (func(), error) {
 		_, err := r.u.m.Eng.Connection(at, sources[0])
 		if err != nil {
-			return func() { r.saved = false }, nil
+			return func() {
+				r.saved = false
+				if !r.toFiles() {
+					r.v.How = "other"
+				}
+			}, nil
 		}
 		present, err := r.probe(ctx, func(source string) (dbdump.Conn, error) { return r.u.m.Eng.Connection(at, source) }, sources)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return func() {
+			if !r.saved && r.v.How == "other" {
+				r.v.How = "new"
+			}
 			r.saved, r.probeErr, r.mine, r.other = true, err, present, nil
 			r.suggest()
 		}, nil
@@ -510,8 +599,10 @@ func (r *restore) backHere() job {
 
 func (r *restore) probeOther() job {
 	v, sources := r.v, r.sources()
-	conn := dbdump.Conn{Type: v.Kind, Port: toInt(v.Port), User: strings.TrimSpace(v.User), Password: v.Password}
-	conn.Host, conn.Socket = hostOrSocket(v.Host)
+	conn := v.Server.conn(v.Host, v.Port, v.User, v.Password)
+	for _, i := range r.picked("d") {
+		conn.Known = append(conn.Known, r.databases[i].Name)
+	}
 	return func(ctx context.Context) (func(), error) {
 		present, err := r.probe(ctx, func(string) (dbdump.Conn, error) { return conn, nil }, sources)
 		return func() {
@@ -528,6 +619,12 @@ func (r *restore) server() string {
 	} else if s := r.sources(); len(s) > 0 {
 		conn, _ = r.u.m.Eng.Connection(r.req.Location.Job, s[0])
 	}
+	switch {
+	case conn.Type == "sqlite":
+		return "SQLite files on this server"
+	case conn.Container != "":
+		return clean(conn.Type + " in container " + conn.Container)
+	}
 	return clean(conn.Type + " at " + conn.Host + conn.Socket)
 }
 
@@ -541,6 +638,10 @@ func (r *restore) fill() {
 		}
 		if r.elsewhere() {
 			t.Conn = r.other
+		}
+		if r.toFiles() {
+			t = engine.DBTarget{Source: t.Source, Database: t.Database, As: t.Database}
+			t.Folder, _ = folderPath(r.v.DumpDir)
 		}
 		r.req.Databases = append(r.req.Databases, t)
 	}
@@ -561,11 +662,14 @@ func (r *restore) review() string {
 		from = r.req.LocalFile
 	}
 	out := []string{faint.Render(pad("From", 10)) + clean(from)}
-	if len(r.req.Databases) > 0 {
+	if len(r.req.Databases) > 0 && !r.toFiles() {
 		out = append(out, faint.Render(pad("Into", 10))+r.server())
 	}
 	for _, t := range r.req.Databases {
 		what := clean(t.Database) + " as " + clean(t.As)
+		if t.Folder != "" {
+			what = clean(t.Database) + " as a file in " + clean(t.Folder)
+		}
 		if t.Overwrite {
 			what = clean(t.As) + ", " + yellow.Render("replacing the present data")
 		}
@@ -634,6 +738,9 @@ func (r *restore) result(d engine.DBResult) []string {
 	}
 	if d.Err != nil {
 		return []string{bad(name + ": " + r.u.text(d.Err))}
+	}
+	if d.File != "" {
+		return []string{good(clean(d.Target.Database) + " is in " + clean(d.File))}
 	}
 	out := []string{good(strings.Replace(name, " as ", " is restored as ", 1))}
 	if d.Target.As == d.Target.Database {

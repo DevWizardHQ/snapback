@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -72,7 +71,7 @@ func (a *app) updateCmd() *cobra.Command {
 			fmt.Fprintf(a.out, "Snapback %s is the newest version\n", engine.Version)
 			return nil
 		}
-		fmt.Fprintf(a.out, "Installed: %s\nNew:       %s, published %s\n\n%s\n\n", engine.Version, r.Version, r.Published.Format(time.DateOnly), runner.CleanLines(r.Notes))
+		fmt.Fprintf(a.out, "Installed: %s\nNew:       %s\n\n%s\n\n", engine.Version, r.Name(), runner.CleanLines(r.Notes))
 		if check {
 			return nil
 		}

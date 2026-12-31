@@ -47,6 +47,7 @@ type Item struct {
 	Source string `json:"source"`
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
+	Type   string `json:"type,omitempty"` // of a database; empty in backups before 2.2
 }
 
 type Failure struct {
