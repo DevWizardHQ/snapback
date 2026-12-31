@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -122,7 +124,33 @@ func TestRealRclone(t *testing.T) {
 	t.Setenv("RCLONE_CONFIG", filepath.Join(base, "rclone.conf"))
 	t.Setenv("RCLONE_CONFIG_DISK_TYPE", "local")
 	bucket := filepath.Join(base, "bucket")
-	s, err := Open(config.Destination{Type: "rclone", Remote: "disk", Bucket: bucket, Path: "p"}, config.S3Keys{}, runner.New(runner.NewRedactor()))
+	t.Run("disk", func(t *testing.T) {
+		realRclone(t, config.Destination{Type: "rclone", Remote: "disk", Bucket: bucket, Path: "p"}, config.S3Keys{})
+		if left, _ := os.ReadDir(filepath.Join(bucket, "p")); len(left) != 1 {
+			t.Errorf("Check left files behind: %v", left)
+		}
+	})
+	t.Run("s3", func(t *testing.T) {
+		u, err := url.Parse(os.Getenv("SNAPBACK_TEST_S3"))
+		if err != nil || u.Host == "" {
+			t.Skip("SNAPBACK_TEST_S3 is not set")
+		}
+		secret, _ := u.User.Password()
+		name := "storage-" + strings.ToLower(rand.Text())
+		cmd := exec.Command("rclone", "mkdir", "new:"+name)
+		cmd.Env = append(os.Environ(), "RCLONE_CONFIG_NEW_TYPE=s3", "RCLONE_CONFIG_NEW_PROVIDER=Other", "RCLONE_CONFIG_NEW_ENDPOINT="+u.Scheme+"://"+u.Host,
+			"RCLONE_CONFIG_NEW_ACCESS_KEY_ID="+u.User.Username(), "RCLONE_CONFIG_NEW_SECRET_ACCESS_KEY="+secret)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		realRclone(t, config.Destination{Type: "s3", Provider: "Other", Region: "us-east-1", Endpoint: u.Scheme + "://" + u.Host, Bucket: name, Path: "p"},
+			config.S3Keys{AccessKeyID: u.User.Username(), SecretAccessKey: secret})
+	})
+}
+
+func realRclone(t *testing.T, d config.Destination, k config.S3Keys) {
+	base := t.TempDir()
+	s, err := Open(d, k, runner.New(runner.NewRedactor()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,9 +200,6 @@ func TestRealRclone(t *testing.T) {
 	must(s.Delete(ctx, "web/shop/a.tar"))
 	if _, err := s.Stat(ctx, "web/shop/a.tar"); err == nil {
 		t.Error("deleted file still found")
-	}
-	if left, _ := os.ReadDir(filepath.Join(bucket, "p")); len(left) != 1 {
-		t.Errorf("Check left files behind: %v", left)
 	}
 	must(s.Sync(ctx, "nowhere", "*.json", cache))
 	if entries, _ := os.ReadDir(cache); len(entries) != 0 {
