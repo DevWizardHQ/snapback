@@ -108,7 +108,7 @@ func (w *world) ready() {
 	w.ok("server", "init", "web")
 	w.ok("destination", "add", "main", "--bucket", "b", "--access-key-id", "ID", "--secret-key-file", w.file("s3-secret"))
 	w.ok("job", "add", "shop", "--type", "mysql", "--user", "bob", "--password-file", w.file("db-secret"), "--database", "shop",
-		"--path", w.Files, "--schedule", "0 2 * * *", "--backup-password-file", w.file("backup-secret"))
+		"--path", w.Files, "--schedule", "0 2 * * *", "--backup-password-file", w.file("backup-secret-backup-secret"))
 }
 
 func TestExitCodes(t *testing.T) {
@@ -268,9 +268,9 @@ func TestKeyJobNeedsProof(t *testing.T) {
 func TestPasswordChangeKeepsOld(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
-	w.ok("job", "edit", "shop", "--backup-password-file", w.file("new-secret"))
+	w.ok("job", "edit", "shop", "--backup-password-file", w.file("newone-secret-newone-secret"))
 	c, s := w.Settings()
-	if !reflect.DeepEqual(s.Passwords["shop"], []string{"new-secret", "backup-secret"}) || !c.Jobs["shop"].Enabled {
+	if !reflect.DeepEqual(s.Passwords["shop"], []string{"newone-secret-newone-secret", "backup-secret-backup-secret"}) || !c.Jobs["shop"].Enabled {
 		t.Errorf("got %v", s.Passwords)
 	}
 	w.tty = true
@@ -396,7 +396,7 @@ func TestLostServerRestore(t *testing.T) {
 	if r := w.ok("list", "--all-servers"); !strings.Contains(r.out, server) {
 		t.Errorf("got %+v", r)
 	}
-	w.ok("restore", "shop", "--server", server, "--destination", "old", "--password-file", w.file("backup-secret"),
+	w.ok("restore", "shop", "--server", server, "--destination", "old", "--password-file", w.file("backup-secret-backup-secret"),
 		"--db", "shop:rescued", "--db-type", "mysql", "--db-user", "root", "--db-password-file", w.file("x"), "--yes")
 	if w.DB.Data["rescued"] != "shop data" {
 		t.Errorf("got %v", w.DB.Data)
@@ -411,7 +411,7 @@ func TestConfigShowHidesSecrets(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
 	r := w.ok("config", "show")
-	for _, s := range []string{"db-secret", "backup-secret", "s3-secret"} {
+	for _, s := range []string{"db-secret", "backup-secret-backup-secret", "s3-secret"} {
 		if strings.Contains(r.out+r.err, s) {
 			t.Errorf("shows %s", s)
 		}
@@ -426,7 +426,7 @@ func TestExportImport(t *testing.T) {
 	w.ready()
 	plain, locked := filepath.Join(w.Home, "plain.toml"), filepath.Join(w.Home, "locked.age")
 	w.ok("config", "export", plain)
-	w.ok("config", "export", locked, "--with-secrets", "--password-file", w.file("export-pw"))
+	w.ok("config", "export", locked, "--with-secrets", "--password-file", w.file("export-secret-export-secret"))
 	a, err := os.ReadFile(plain)
 	must(t, err)
 	b, err := os.ReadFile(locked)
@@ -442,7 +442,7 @@ func TestExportImport(t *testing.T) {
 	if r := w.do(nil, "config", "import", locked, "--password-file", w.file("wrong")); r.code != 1 {
 		t.Errorf("got %+v", r)
 	}
-	w.ok("config", "import", locked, "--password-file", w.file("export-pw"))
+	w.ok("config", "import", locked, "--password-file", w.file("export-secret-export-secret"))
 	c2, s2 := w.Settings()
 	if !reflect.DeepEqual(c, c2) || !reflect.DeepEqual(s, s2) {
 		t.Errorf("got  %+v\nwant %+v", c2, c)
@@ -647,14 +647,14 @@ func TestOldPasswordsSurviveImports(t *testing.T) {
 	w := newWorld(t)
 	w.ready()
 	locked := filepath.Join(w.Home, "locked.age")
-	w.ok("config", "export", locked, "--with-secrets", "--password-file", w.file("export-pw"))
-	w.ok("job", "edit", "shop", "--backup-password-file", w.file("newer-secret"))
+	w.ok("config", "export", locked, "--with-secrets", "--password-file", w.file("export-secret-export-secret"))
+	w.ok("job", "edit", "shop", "--backup-password-file", w.file("newest-secret-newest-secret"))
 	w.ok("backup")
 	w.ok("restore", "shop", "--db", "shop", "--overwrite", "--yes")
 	_, before := w.Settings()
-	w.ok("config", "import", locked, "--password-file", w.file("export-pw"), "--yes")
+	w.ok("config", "import", locked, "--password-file", w.file("export-secret-export-secret"), "--yes")
 	_, after := w.Settings()
-	if !reflect.DeepEqual(after.Passwords["shop"], []string{"backup-secret", "newer-secret"}) || after.SafetyKey != before.SafetyKey || after.SafetyKey == "" {
+	if !reflect.DeepEqual(after.Passwords["shop"], []string{"backup-secret-backup-secret", "newest-secret-newest-secret"}) || after.SafetyKey != before.SafetyKey || after.SafetyKey == "" {
 		t.Errorf("got %v", after.Passwords)
 	}
 	w.v1()
@@ -691,7 +691,7 @@ func TestAsksWhenSavedPasswordIsWrong(t *testing.T) {
 		t.Errorf("got %+v", r)
 	}
 	w.tty = true
-	if r := w.do(typed("backup-secret"), "restore", "shop", "--db", "shop:copy", "--yes"); r.code != 0 {
+	if r := w.do(typed("backup-secret-backup-secret"), "restore", "shop", "--db", "shop:copy", "--yes"); r.code != 0 {
 		t.Errorf("got %+v", r)
 	}
 }

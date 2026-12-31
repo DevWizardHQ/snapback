@@ -490,7 +490,7 @@ func (f *jobForm) retention() []page {
 		{title: "Keep", info: func() string { return "How many backups to keep. Older ones are deleted after each good backup." }, fields: func() []huh.Field {
 			var out []huh.Field
 			for i, title := range []string{"Newest", "Days: the last one of each", "Weeks: the last one of each", "Months: the last one of each", "Years: the last one of each"} {
-				out = append(out, input(title, "", &v.Keep[i], number(false, 10000)).Inline(true))
+				out = append(out, input(title+" ", "", &v.Keep[i], number(false, 10000)).Inline(true))
 			}
 			return out
 		}},
@@ -566,7 +566,7 @@ func (f *jobForm) review() string {
 		[2]string{"Keep", retentionText(j.Retention)})
 	var out []string
 	for _, l := range lines {
-		out = append(out, faint.Render(pad(l[0], 12))+cut(l[1], 200))
+		out = append(out, faint.Render(pad(l[0], 13))+cut(l[1], 200))
 	}
 	return strings.Join(out, "\n") + "\n\n" + warn(noReturn)
 }

@@ -68,7 +68,7 @@ func (d *dashboard) read() tea.Cmd {
 	}
 	d.show()
 	var tick tea.Cmd
-	d.clock, tick = every(refresh)
+	d.clock, tick = d.u.tasks.every(refresh)
 	return tick
 }
 
@@ -310,7 +310,9 @@ func (d *dashboard) problem() string {
 	return s.Name + ": " + strings.Join(out, "\n")
 }
 
-func (d *dashboard) View(width, height int) string {
+func (d *dashboard) View(width, height int) string { return "\n" + d.view(width, height-1) }
+
+func (d *dashboard) view(width, height int) string {
 	if d.err != nil {
 		return "\n" + wrap(bad(d.u.text(d.err)), width, "   ")
 	}

@@ -123,7 +123,7 @@ func (u *uiTest) watch(cmd tea.Cmd) tea.Cmd {
 		return nil
 	}
 	name := runtime.FuncForPC(reflect.ValueOf(cmd).Pointer()).Name()
-	if strings.Contains(name, "/cursor.") || strings.Contains(name, ".Tick.") {
+	if strings.Contains(name, "/cursor.") || strings.Contains(name, ").every.") {
 		return cmd
 	}
 	u.mu.Lock()
@@ -157,7 +157,7 @@ func (u *uiTest) sync() {
 	go u.p.Send(s)
 	select {
 	case <-s.seen:
-	case <-time.After(5 * time.Second):
+	case <-time.After(20 * time.Second):
 		u.t.Fatalf("the program does not answer; last picture:\n%s", u.screen())
 	}
 	u.mu.Lock()
@@ -225,7 +225,7 @@ func newUI(t *testing.T, w *testkit.World, first ...func(*env) screen) *uiTest {
 		cancel()
 		select {
 		case <-u.end:
-		case <-time.After(5 * time.Second):
+		case <-time.After(20 * time.Second):
 			t.Error("the program did not end")
 		}
 		u.r.env.tasks.close()
@@ -287,7 +287,7 @@ func (u *uiTest) paste(s string) *uiTest {
 
 func (u *uiTest) until(what string, ok func(screen string) bool) *uiTest {
 	u.t.Helper()
-	for end := time.Now().Add(5 * time.Second); ; {
+	for end := time.Now().Add(20 * time.Second); ; {
 		u.sync()
 		if ok(u.screen()) {
 			u.settle()

@@ -22,7 +22,7 @@ func shopJob(w *testkit.World) JobChange {
 			Sources: []config.Source{{Name: "db", Type: "mysql", Host: "localhost", User: "bob", Databases: []string{"shop"}},
 				{Name: "files", Type: "files", Paths: []string{w.Files}}}},
 		DBPasswords:    map[string]string{"db": "db-secret"},
-		BackupPassword: "backup-secret",
+		BackupPassword: "backup-secret-backup-secret",
 	}
 }
 
@@ -39,7 +39,7 @@ func unproven(t *testing.T) (*testkit.World, *Manager) {
 func TestUnprovenNewJobIsDisabled(t *testing.T) {
 	w, _ := unproven(t)
 	c, s := w.Settings()
-	if j := c.Jobs["new"]; j.Enabled || j.Encryption.Saved || s.Passwords["new"][0] != "backup-secret" || s.Databases["new/db"] != "db-secret" {
+	if j := c.Jobs["new"]; j.Enabled || j.Encryption.Saved || s.Passwords["new"][0] != "backup-secret-backup-secret" || s.Databases["new/db"] != "db-secret" {
 		t.Errorf("got %+v, %+v", j, s)
 	}
 	if strings.Contains(w.Run.Crontab, "backup new") {
@@ -55,7 +55,7 @@ func TestUnprovenChangeIsRefused(t *testing.T) {
 	if err := m.SaveJob(context.Background(), "shop", ch, false); !errors.Is(err, ErrNotProven) {
 		t.Errorf("got %v", err)
 	}
-	if _, s := w.Settings(); s.Passwords["shop"][0] != "backup-secret" {
+	if _, s := w.Settings(); s.Passwords["shop"][0] != "backup-secret-backup-secret" {
 		t.Errorf("got %+v", s.Passwords)
 	}
 }
@@ -70,7 +70,7 @@ func TestEnableNeedsRightProof(t *testing.T) {
 	if c, _ := w.Settings(); c.Jobs["new"].Enabled {
 		t.Error("enabled without proof")
 	}
-	must(t, m.EnableJob(ctx, "new", "backup-secret"))
+	must(t, m.EnableJob(ctx, "new", "backup-secret-backup-secret"))
 	if c, _ := w.Settings(); !c.Jobs["new"].Enabled || !c.Jobs["new"].Encryption.Saved || !strings.Contains(w.Run.Crontab, "backup new") {
 		t.Errorf("got %+v, %s", c.Jobs["new"], w.Run.Crontab)
 	}
@@ -165,7 +165,7 @@ func TestExportAndLoad(t *testing.T) {
 	ready(t, w, m)
 	plain, locked := filepath.Join(w.Home, "plain.toml"), filepath.Join(w.Home, "locked.age")
 	must(t, m.Export(plain, ""))
-	must(t, m.Export(locked, "file-secret"))
+	must(t, m.Export(locked, "export-secret-export-secret"))
 	wants(t, m.Export(plain, ""), "exists")
 	if b, err := m.ReadExport(plain, ""); err != nil || b.Secrets != nil || len(b.Jobs) != 1 {
 		t.Errorf("got %+v, %v", b, err)
@@ -173,7 +173,7 @@ func TestExportAndLoad(t *testing.T) {
 	if _, err := m.ReadExport(locked, ""); !errors.Is(err, ErrLocked) {
 		t.Errorf("got %v", err)
 	}
-	b, err := m.ReadExport(locked, "file-secret")
+	b, err := m.ReadExport(locked, "export-secret-export-secret")
 	must(t, err)
 	must(t, m.RemoveJob(context.Background(), "shop"))
 	must(t, m.Load(context.Background(), b))

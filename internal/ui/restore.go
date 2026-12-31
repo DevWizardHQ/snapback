@@ -361,14 +361,14 @@ func (r *restore) pages() []page {
 		{busy: "Connecting to the database server…", fields: one(func() huh.Field {
 			var options []huh.Option[string]
 			for i, d := range r.databases {
-				options = append(options, huh.NewOption(r.label(i)+sizeNote(d.Size), "d"+strconv.Itoa(i)))
+				options = append(options, huh.NewOption(cut(r.label(i), 50)+sizeNote(d.Size), "d"+strconv.Itoa(i)))
 			}
 			for i, f := range r.files {
 				name := clean(f.Name)
 				if f.Name == allFiles {
 					name = "all files in this backup"
 				}
-				options = append(options, huh.NewOption(name+sizeNote(f.Size), "f"+strconv.Itoa(i)))
+				options = append(options, huh.NewOption(cut(name, 50)+sizeNote(f.Size), "f"+strconv.Itoa(i)))
 			}
 			return chooseMany("What should be restored?", &v.Picked, options)
 		}), check: r.probeSaved},

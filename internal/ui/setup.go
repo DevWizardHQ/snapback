@@ -399,7 +399,7 @@ func v1Text(u *env, in *manage.V1) string {
 		[2]string{"When", when}, [2]string{"Keep", retentionText(j.Retention)})
 	var out []string
 	for _, l := range lines {
-		out = append(out, faint.Render(pad(l[0], 12))+cut(clean(l[1]), 200))
+		out = append(out, faint.Render(pad(l[0], 13))+cut(clean(l[1]), 200))
 	}
 	out = append(out, "")
 	for _, w := range in.Imported.Warnings {

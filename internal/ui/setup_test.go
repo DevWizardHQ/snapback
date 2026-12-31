@@ -176,8 +176,8 @@ func TestExportImport(t *testing.T) {
 	made := shopUI(t)
 	file := filepath.Join(t.TempDir(), "settings.age")
 	made.press("s").wait("Export settings").press("down", "down", "down").wait("▸ Export")
-	made.press("enter").wait("File").press("ctrl+u").typeText(file).press("enter").wait("Password", "again").typeText("a long password").press("enter").typeText("another").press("enter")
-	made.wait("not the same").press("ctrl+u").typeText("a long password").press("enter").wait("The settings are in")
+	made.press("enter").wait("File").press("ctrl+u").typeText(file).press("enter").wait("Password", "again").typeText("export-secret-export-secret").press("enter").typeText("another").press("enter")
+	made.wait("not the same").press("ctrl+u").typeText("export-secret-export-secret").press("enter").wait("The settings are in")
 	b, err := os.ReadFile(file)
 	must(t, err)
 	if !strings.HasPrefix(string(b), "age-encryption.org") || strings.Contains(string(b), "secret") {
@@ -189,14 +189,14 @@ func TestExportImport(t *testing.T) {
 	w.Home = t.TempDir()
 	t.Setenv("HOME", w.Home)
 	u := newUI(t, w).wait("Load an exported settings file").press("down", "down", "enter").wait("Settings file").typeText(file).press("enter")
-	u.wait("Password").typeText("wrong").press("enter").wait("does not open").typeText("a long password").press("enter").wait("Load these settings?").press("enter").wait("KEPT", "shop")
+	u.wait("Password").typeText("wrong").press("enter").wait("does not open").typeText("export-secret-export-secret").press("enter").wait("Load these settings?").press("enter").wait("KEPT", "shop")
 	c2, s2 := w.Settings()
 	if !reflect.DeepEqual(c, c2) || !reflect.DeepEqual(s, s2) {
 		t.Errorf("got  %+v\nwant %+v", c2, c)
 	}
 	setJob(t, u.m, "shop", func(j *config.Job) { j.Schedule = "0 5 * * *" })
 	u.press("s").wait("Import settings").press("down", "down", "down", "down").wait("▸ Import").press("enter").wait("Settings file").typeText(file).press("enter")
-	u.wait("Password").typeText("a long password").press("enter").wait("Load these settings?").press("enter").wait("All settings of this server are replaced").press("n")
+	u.wait("Password").typeText("export-secret-export-secret").press("enter").wait("Load these settings?").press("enter").wait("All settings of this server are replaced").press("n")
 	if got := u.job("shop").Schedule; got != "0 5 * * *" {
 		t.Errorf("replaced without a yes: %s", got)
 	}

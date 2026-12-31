@@ -216,7 +216,9 @@ func (s *jobScreen) Keys() []key.Binding {
 	return append(out, bind("esc", "Back"))
 }
 
-func (s *jobScreen) View(width, height int) string {
+func (s *jobScreen) View(width, height int) string { return "\n" + s.view(width, height-1) }
+
+func (s *jobScreen) view(width, height int) string {
 	var top []string
 	if s.status != nil {
 		j := s.status.Job

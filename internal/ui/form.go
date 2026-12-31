@@ -301,6 +301,10 @@ func (f *form) Keys() []key.Binding {
 		return []key.Binding{bind("↑/↓", "Move"), bind("space", "Select"), bind("ctrl+a", "All"), next, bind("/", "Filter"), back}
 	case *huh.Confirm:
 		return []key.Binding{bind("←/→", "Choose"), next, back}
+	case *huh.Select[bool]:
+		return []key.Binding{bind("↑/↓", "Choose"), next, back}
+	case *huh.Note:
+		return []key.Binding{next, back}
 	}
 	return []key.Binding{next, bind("shift+tab", "Previous field"), back}
 }
@@ -322,7 +326,10 @@ var formTheme = sync.OnceValue(func() *huh.Styles {
 		s.BlurredButton = lipgloss.NewStyle().Padding(0, 2).MarginRight(1)
 	}
 	t.Focused.Base = t.Focused.Base.BorderForeground(lipgloss.Color("6"))
+	t.Focused.Card = t.Focused.Base
 	t.Focused.Title = accent.Bold(true)
+	t.Focused.NoteTitle = t.Focused.Title
+	t.Focused.Next = accent.Bold(true).Reverse(true).Padding(0, 2)
 	t.Blurred.SelectSelector = lipgloss.NewStyle().SetString("  ")
 	t.Blurred.MultiSelectSelector = lipgloss.NewStyle().SetString("  ")
 	return t

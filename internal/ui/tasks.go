@@ -22,14 +22,15 @@ type tasks struct {
 	turn   chan struct{}
 	work   sync.WaitGroup
 
-	mu       sync.Mutex
-	closed   bool
-	next     int
-	loads    map[int]context.CancelFunc
-	stopRun  context.CancelFunc
-	steps    []engine.Step
-	warnings []string
-	warned   int
+	mu        sync.Mutex
+	closed    bool
+	next      int
+	loads     map[int]context.CancelFunc
+	stopClock func()
+	stopRun   context.CancelFunc
+	steps     []engine.Step
+	warnings  []string
+	warned    int
 }
 
 type loaded[T any] struct {

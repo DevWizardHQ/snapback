@@ -55,6 +55,72 @@ then live in `~/.snapback`.
 ## First backup
 
 ```bash
+sudo snapback
+```
+
+This opens the terminal interface. On a new server it asks for a name, your storage, what to back up and when, shows
+the backup password once, and runs the first backup. Afterwards it opens with your jobs:
+
+```
+ Snapback 2.0 ──────────────────────────────────────── web-1-a1b2c3
+   JOB       LAST BACKUP              NEXT            KEPT
+ ▸ shop      ✓ today 02:00    1.2 GB  tomorrow 02:00  18
+   client-a  ✗ failed 03:00           tomorrow 03:00  11
+
+ enter Open  b Backup  r Restore  p Prune  e Edit  n New job  s Settings
+```
+
+| Key | What it does |
+|---|---|
+| `↑` `↓` `enter` | Move and open |
+| `b` `r` `p` `e` | Back up, restore, prune or edit the selected job |
+| `n` `s` `l` | New job, settings, logs |
+| `space` `v` `d` | Pin, verify or download a backup, in the list of a job |
+| `esc` | Back, or stop what is running; it asks first |
+| `q` | Quit |
+
+The keys for each screen are always at the bottom. While something runs, you see each step:
+
+```
+ shop › Backup ─────────────────────────────────────── web-1-a1b2c3
+
+   ✓ check
+   ✓ dump      shop, blog
+   ▸ upload    shop_2026-12-31T020000Z_a1b2c3.tar.zst.age
+               ██████████████░░░░░░░░░░  58%   702 MB of 1.2 GB
+
+   01:42
+
+ esc Stop
+```
+
+Closing the terminal stops a running backup cleanly. A new backup password is shown like this, and the job starts only
+after you typed it back:
+
+```
+ shop › Backup password ────────────────────────────── web-1-a1b2c3
+
+  Backup password of job shop:
+
+  k7Qm2x-Vb9TnR-hW4cZp-Ls8dYf
+
+  Save it now, away from this server. If the server is lost, you
+  need it to open the backups.
+
+  │ Type or paste it back from where you saved it
+  │ > ****
+
+ enter Next  shift+tab Previous field  esc Back
+```
+
+**Keep the backup password somewhere away from the server.** Without it, nobody can open the backups after the server
+is lost.
+
+### With commands
+
+Everything also works without the interface, for scripts and automation:
+
+```bash
 # 1. Name this server
 sudo snapback server init web-1
 
@@ -72,8 +138,7 @@ sudo snapback list shop
 sudo snapback notify add ops --type slack
 ```
 
-Step 3 shows a generated backup password and asks you to type it back from where you saved it. **Keep it somewhere away
-from the server.** Without it, nobody can open the backups after the server is lost.
+Step 3 shows a generated backup password and asks you to type it back from where you saved it.
 
 - **Storage other than AWS:** add `--provider` and `--endpoint`, for example
   `--provider Cloudflare --endpoint https://ACCOUNT.r2.cloudflarestorage.com`. For an rclone remote you already have, use
@@ -84,7 +149,10 @@ from the server.** Without it, nobody can open the backups after the server is l
 
 ## Restore
 
-A backup you have never restored is only a hope. Try it once; the first command does not touch the original.
+A backup you have never restored is only a hope. Try it once: press `r` on a job in `sudo snapback`, choose a backup, and
+keep the suggested new name. The original is not touched.
+
+The same with commands:
 
 ```bash
 # A database, next to the original, under a new name
@@ -104,7 +172,8 @@ not create databases, Snapback asks for an admin account, uses it for this resto
 
 ### The server is gone
 
-On any machine with Snapback, with the storage keys and the backup password or private key:
+On any machine with Snapback, with the storage keys and the backup password or private key: start `sudo snapback` and
+choose *Restore from a server that is gone*. Or with commands:
 
 ```bash
 sudo snapback destination add main --bucket my-backups --region eu-central-1 --access-key-id AKIAEXAMPLE
@@ -361,7 +430,7 @@ install v2.
 
 ## Not there yet
 
-Planned for v2.0.0, and not in this version: the terminal interface, one-line install, self-update, Docker, MongoDB,
+Planned for v2.0.0, and not in this version: one-line install, self-update, Docker, MongoDB,
 Redis, SQLite, more than one destination per job, automatic restore tests, commands before and after a backup, and
 Telegram and email notifications.
 

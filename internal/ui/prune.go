@@ -248,7 +248,9 @@ func (s *pruneScreen) Keys() []key.Binding {
 	return append(out, bind("esc", "Back"))
 }
 
-func (s *pruneScreen) View(width, height int) string {
+func (s *pruneScreen) View(width, height int) string { return "\n" + s.view(width, height-1) }
+
+func (s *pruneScreen) view(width, height int) string {
 	switch {
 	case s.err != nil:
 		return "\n" + wrap(bad(s.u.text(s.err)), width, "   ")

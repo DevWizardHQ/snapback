@@ -497,6 +497,23 @@ func TestNoSecretLeaks(t *testing.T) {
 	private, public := keyPair(t)
 	m.addJob(s, db, m.files(), "--public-key", public)
 
+	stop := watchCommands()
+	m.ok("backup")
+	m.ok("restore", "shop", "--key-file", m.secret(private), "--db", db+":"+db+"_copy", "--yes")
+	m.ok("config", "show")
+	m.run("restore", "shop", "--key-file", m.secret("AGE-SECRET-KEY-WRONG"), "--db", db, "--yes")
+	commands := stop()
+	if !strings.Contains(commands, binary) {
+		t.Fatal("the process list never showed snapback")
+	}
+
+	places := m.places()
+	places["command lines"], places["output"] = commands, m.output.String()
+	m.noSecretIn(places)
+}
+
+// watchCommands records every command line on the machine until the returned function is called.
+func watchCommands() func() string {
 	stop, seen := make(chan struct{}), make(chan string, 1)
 	go func() {
 		var all strings.Builder
@@ -511,19 +528,15 @@ func TestNoSecretLeaks(t *testing.T) {
 			}
 		}
 	}()
-	m.ok("backup")
-	m.ok("restore", "shop", "--key-file", m.secret(private), "--db", db+":"+db+"_copy", "--yes")
-	m.ok("config", "show")
-	m.run("restore", "shop", "--key-file", m.secret("AGE-SECRET-KEY-WRONG"), "--db", db, "--yes")
-	close(stop)
-	commands := <-seen
-	if !strings.Contains(commands, binary) {
-		t.Fatal("the process list never showed snapback")
-	}
+	return func() string { close(stop); return <-seen }
+}
 
-	places := map[string]string{"command lines": commands, "output": m.output.String()}
+// places are the files of Snapback and the storage, apart from the one for secrets.
+func (m *machine) places() map[string]string {
+	m.t.Helper()
+	places := map[string]string{}
 	for _, root := range []string{filepath.Join(m.home, ".snapback"), m.storage} {
-		must(t, filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		must(m.t, filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || filepath.Base(p) == "secrets.toml" {
 				return err
 			}
@@ -532,17 +545,22 @@ func TestNoSecretLeaks(t *testing.T) {
 			return err
 		}))
 	}
+	return places
+}
+
+func (m *machine) noSecretIn(places map[string]string) {
+	m.t.Helper()
 	for _, secret := range m.secrets {
 		for place, text := range places {
 			if strings.Contains(text, secret) {
-				t.Errorf("a secret is in %s", place)
+				m.t.Errorf("a secret is in %s", place)
 			}
 		}
 	}
 	st, err := os.Stat(filepath.Join(m.home, ".snapback/secrets.toml"))
-	must(t, err)
+	must(m.t, err)
 	if st.Mode().Perm() != 0o600 {
-		t.Errorf("secrets file mode %v", st.Mode())
+		m.t.Errorf("secrets file mode %v", st.Mode())
 	}
 }
 

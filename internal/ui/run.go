@@ -32,13 +32,26 @@ type choice struct {
 
 type tickMsg struct{ id int }
 
-var ticks int
-
-// every sends one tick; the screen compares the ID, so a screen never has two clocks.
-func every(d time.Duration) (int, tea.Cmd) {
-	ticks++
-	id := ticks
-	return id, tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{id} })
+// every sends one tick, and stops the clock before it.
+func (t *tasks) every(d time.Duration) (int, tea.Cmd) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.stopClock != nil {
+		t.stopClock()
+	}
+	ctx, cancel := context.WithCancel(t.ctx)
+	t.stopClock = cancel
+	t.next++
+	id := t.next
+	return id, func() tea.Msg {
+		defer cancel()
+		select {
+		case <-time.After(d):
+			return tickMsg{id}
+		case <-ctx.Done():
+			return nil
+		}
+	}
 }
 
 // runScreen shows one engine operation from start to result.
@@ -73,7 +86,7 @@ func (s *runScreen) Init() tea.Cmd {
 	}
 	s.begun, s.started = true, time.Now()
 	var tick tea.Cmd
-	s.clock, tick = every(200 * time.Millisecond)
+	s.clock, tick = s.u.tasks.every(200 * time.Millisecond)
 	return tea.Batch(tick, s.u.tasks.start(func(ctx context.Context) (err error) {
 		s.out, err = s.f(ctx)
 		return err
@@ -101,7 +114,7 @@ func (s *runScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 	case tickMsg:
 		if msg.id == s.clock && !s.done {
 			var tick tea.Cmd
-			s.clock, tick = every(200 * time.Millisecond)
+			s.clock, tick = s.u.tasks.every(200 * time.Millisecond)
 			return s, tick
 		}
 	case stopMsg:
@@ -183,7 +196,9 @@ func (s *runScreen) Keys() []key.Binding {
 	return append(out, bind("enter", "Back"), bind("q", "Quit"))
 }
 
-func (s *runScreen) View(width, height int) string {
+func (s *runScreen) View(width, height int) string { return "\n" + s.view(width, height-1) }
+
+func (s *runScreen) view(width, height int) string {
 	steps, warnings, _ := s.u.tasks.progress()
 	if !s.done {
 		out := stepLines(steps, true, width)

@@ -5,9 +5,12 @@ go 1.27.5
 require (
 	charm.land/bubbles/v2 v2.2.2
 	charm.land/bubbletea/v2 v2.4.2
+	charm.land/cvt v1.1.0
+	charm.land/huh/v2 v2.0.3
 	charm.land/lipgloss/v2 v2.1.2
 	filippo.io/age v1.4.0
 	github.com/charmbracelet/x/ansi v0.12.4
+	github.com/creack/pty v1.1.24
 	github.com/klauspost/compress v1.21.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/robfig/cron/v3 v3.0.1
@@ -19,7 +22,6 @@ require (
 )
 
 require (
-	charm.land/huh/v2 v2.0.3 // indirect
 	filippo.io/hpke v0.4.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
 	github.com/bits-and-blooms/bitset v1.30.1 // indirect
