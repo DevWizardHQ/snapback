@@ -124,6 +124,15 @@ func PasswordOpener(passwords ...string) (Opener, error) {
 	return o, nil
 }
 
+// Public returns the public key of a private key made by GenerateKey.
+func Public(private string) (string, error) {
+	id, err := age.ParseX25519Identity(private)
+	if err != nil {
+		return "", errors.New("not a valid private key")
+	}
+	return id.Recipient().String(), nil
+}
+
 func KeyOpener(text string) (Opener, error) {
 	ids, err := parseIdentities(text)
 	return Opener{identities: ids}, err

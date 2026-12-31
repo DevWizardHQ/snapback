@@ -182,3 +182,16 @@ func TestGeneratePassword(t *testing.T) {
 		t.Errorf("got %q and %q", a, b)
 	}
 }
+
+func TestPublic(t *testing.T) {
+	private, public, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Public(private); err != nil || got != public {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if _, err := Public(public); err == nil {
+		t.Error("accepted a public key")
+	}
+}

@@ -51,6 +51,7 @@ func (e *Engine) Backup(ctx context.Context, job string, o BackupOptions) (manif
 		return manifest.Manifest{}, err
 	}
 
+	e.expireSafety()
 	run := state.Run{Job: job, Started: e.Now()}
 	m, skipped, err := e.backup(ctx, c, sec, job, o)
 	err = e.safe(err)

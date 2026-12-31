@@ -204,6 +204,7 @@ type memDB struct {
 	size      int64
 	noCreate  bool
 	missing   []string
+	hidden    []string
 	conns     []dbdump.Conn
 	beforeRun func(op, db string)
 }
@@ -224,7 +225,9 @@ func (d *memDB) Ping(ctx context.Context) error { return errors.Join(ctx.Err(), 
 func (d *memDB) List(context.Context) ([]string, error) {
 	var out []string
 	for n := range d.data {
-		out = append(out, n)
+		if !slices.Contains(d.hidden, n) {
+			out = append(out, n)
+		}
 	}
 	sort.Strings(out)
 	return out, d.fail["list"]

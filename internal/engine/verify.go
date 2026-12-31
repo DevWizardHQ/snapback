@@ -63,28 +63,33 @@ func (e *Engine) fetch(ctx context.Context, p place, id, dir string) (Entry, str
 	if err != nil {
 		return entry, "", err
 	}
+	path, err := e.fetchEntry(ctx, p, entry, dir)
+	return entry, path, err
+}
+
+func (e *Engine) fetchEntry(ctx context.Context, p place, entry Entry, dir string) (string, error) {
 	if entry.Broken != "" {
-		return entry, "", fmt.Errorf("backup %s cannot be used: %s", entry.ID, entry.Broken)
+		return "", fmt.Errorf("backup %s cannot be used: %s", entry.ID, entry.Broken)
 	}
 	if err := needSpace(dir, entry.Size, "the backup"); err != nil {
-		return entry, "", err
+		return "", err
 	}
 	final := filepath.Join(dir, entry.Archive)
 	part := final + ".part"
 	defer os.Remove(part)
 	e.step("download", entry.Archive)
 	if err := p.store.Download(ctx, p.dir+"/"+entry.Archive, part, e.progress("download", entry.Archive)); err != nil {
-		return entry, "", fmt.Errorf("download: %w", err)
+		return "", fmt.Errorf("download: %w", err)
 	}
 	e.step("verify", entry.Archive)
 	sum, err := sha256File(part)
 	if err != nil {
-		return entry, "", err
+		return "", err
 	}
 	if sum != entry.SHA256 {
-		return entry, "", errors.New("the backup in storage is damaged: its SHA-256 differs from the manifest")
+		return "", errors.New("the backup in storage is damaged: its SHA-256 differs from the manifest")
 	}
-	return entry, final, os.Rename(part, final)
+	return final, os.Rename(part, final)
 }
 
 func needSpace(dir string, need int64, what string) error {
