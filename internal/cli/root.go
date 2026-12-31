@@ -117,7 +117,7 @@ func (a *app) root() *cobra.Command {
 	}
 	root.CompletionOptions.HiddenDefaultCmd = true
 	root.AddCommand(a.backupCmd(), a.listCmd(), a.downloadCmd(), a.verifyCmd(), a.pinCmd(true), a.pinCmd(false), a.pruneCmd(), a.restoreCmd(),
-		a.jobCmd(), a.destinationCmd(), a.notifyCmd(), a.testCmd(), a.serverCmd(), a.configCmd(), a.importV1Cmd(), a.scheduleCmd(), a.logsCmd(), a.versionCmd(),
+		a.jobCmd(), a.destinationCmd(), a.notifyCmd(), a.testCmd(), a.doctorCmd(), a.serverCmd(), a.configCmd(), a.importV1Cmd(), a.scheduleCmd(), a.logsCmd(), a.versionCmd(),
 		a.updateCmd(), a.rollbackCmd(), a.uninstallCmd(), a.selfCheckCmd(), a.selfInstallCmd(), a.missingToolsCmd())
 	root.AddCommand(a.v1Commands()...)
 	return root

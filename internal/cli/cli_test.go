@@ -785,3 +785,15 @@ func TestSelfCheck(t *testing.T) {
 		t.Errorf("got %+v", r)
 	}
 }
+
+func TestDoctorCommand(t *testing.T) {
+	w := newWorld(t)
+	w.ready()
+	if r := w.do(nil, "doctor"); r.code != 0 || !strings.Contains(r.out, "✓ settings") || !strings.Contains(r.out, "✓ programs") {
+		t.Errorf("got %+v", r)
+	}
+	w.Run.Lack("rclone")
+	if r := w.do(nil, "doctor"); r.code != 1 || !strings.Contains(r.out, "✗ rclone: rclone is not installed\n    Fix: ") || !strings.Contains(r.err, "problems: 1") {
+		t.Errorf("got %+v", r)
+	}
+}

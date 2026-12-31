@@ -112,7 +112,7 @@ the backup password once, and runs the first backup. Afterwards it opens with yo
 |---|---|
 | `↑` `↓` `enter` | Move and open |
 | `b` `r` `p` `e` | Back up, restore, prune or edit the selected job |
-| `n` `s` `l` `u` | New job, settings, logs, update |
+| `n` `s` `l` `d` `u` | New job, settings, logs, doctor, update |
 | `space` `v` `d` | Pin, verify or download a backup, in the list of a job |
 | `esc` | Back, or stop what is running; it asks first |
 | `q` | Quit |
@@ -397,6 +397,7 @@ for them, or reads them with `--NAME-file FILE` or `--NAME-stdin`.
 | `snapback server keep-identity` | Keep the folder after moving to a new machine. |
 | `snapback server adopt <name-id>` | Continue the backups of a server that is gone. |
 | `snapback schedule apply` | Write the cron entries again. |
+| `snapback doctor` | Look at everything a backup needs, and show how to fix what is wrong. Exit code 1 when a backup would fail or was missed. |
 | `snapback logs` | Show the newest log lines; `--lines 200` for more. |
 | `snapback version` | Print the version. |
 | `snapback update` | Show what is new, ask, and install it. `--check` only shows it. See [Update and rollback](#update-and-rollback). |

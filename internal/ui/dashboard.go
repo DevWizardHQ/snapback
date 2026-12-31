@@ -237,6 +237,8 @@ func (d *dashboard) key(k string) tea.Cmd {
 		return push(newServer(d.u))
 	case "u":
 		return push(newUpdate(d.u))
+	case "d":
+		return push(newDoctor(d.u))
 	}
 	s := d.selected()
 	if s == nil {
@@ -284,7 +286,7 @@ func edit(u *env, s manage.Status) tea.Cmd {
 }
 
 func (d *dashboard) Keys() []key.Binding {
-	common := []key.Binding{bind("n", "New job"), bind("s", "Settings"), bind("l", "Logs"), bind("u", "Update"), bind("q", "Quit")}
+	common := []key.Binding{bind("n", "New job"), bind("s", "Settings"), bind("l", "Logs"), bind("d", "Doctor"), bind("u", "Update"), bind("q", "Quit")}
 	if d.moved {
 		common = append([]key.Binding{bind("i", "Server")}, common...)
 	}
