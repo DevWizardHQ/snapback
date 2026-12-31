@@ -150,6 +150,15 @@ func TestSelfInstallCommand(t *testing.T) {
 	}
 }
 
+func TestMissingToolsCommand(t *testing.T) {
+	w := newWorld(t)
+	w.Run.Lack("crontab", "pg_dump")
+	r := w.ok("missing-tools", "postgresql")
+	if want := "crontab is not installed. Install it with: sudo apt-get update && sudo apt-get install -y cron\npg_dump is not installed. Install it with: "; !strings.HasPrefix(r.out, want) {
+		t.Errorf("got %s", r.out)
+	}
+}
+
 func TestUIStartsAgain(t *testing.T) {
 	w, program, _ := released(t)
 	w.tty = true

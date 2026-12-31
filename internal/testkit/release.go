@@ -48,6 +48,9 @@ func NewGitHub(t *testing.T, releases ...Release) *GitHub {
 		dir := "/releases/download/v" + r.Version + "/"
 		files[dir+name] = b.Bytes()
 		files[dir+"checksums.txt"] = fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(b.Bytes()), name)
+		if latest := "/releases/latest/download/checksums.txt"; files[latest] == nil && !strings.Contains(r.Version, "-") {
+			files[latest] = files[dir+"checksums.txt"]
+		}
 		list = append(list, map[string]any{"tag_name": "v" + r.Version, "body": r.Notes, "published_at": "2027-01-12T10:00:00Z",
 			"assets": []any{map[string]any{"name": name}}})
 	}

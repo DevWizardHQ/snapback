@@ -39,6 +39,20 @@ func (a *app) selfInstallCmd() *cobra.Command {
 	}}
 }
 
+// missingToolsCmd tells the install script what else the server needs.
+func (a *app) missingToolsCmd() *cobra.Command {
+	return &cobra.Command{Use: "missing-tools [database type]...", Hidden: true, RunE: func(c *cobra.Command, kinds []string) error {
+		for _, t := range a.m.MissingTools(c.Context(), kinds...) {
+			text := t.Problem
+			if t.Command != "" {
+				text += ". Install it with: " + t.Command
+			}
+			fmt.Fprintln(a.out, runner.Clean(text))
+		}
+		return nil
+	}}
+}
+
 func (a *app) updateCmd() *cobra.Command {
 	var check, yes bool
 	c := &cobra.Command{Use: "update", Aliases: []string{"upgrade"}, Short: "Install a newer version of Snapback", Args: cobra.NoArgs}

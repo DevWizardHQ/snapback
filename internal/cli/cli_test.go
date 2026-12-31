@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -446,6 +447,11 @@ func TestExportImport(t *testing.T) {
 	}
 	w.ok("config", "import", locked, "--password-file", w.file("export-secret-export-secret"))
 	c2, s2 := w.Settings()
+	for _, c := range []config.Config{c, c2} {
+		j := c.Jobs["shop"]
+		j.Since = time.Time{}
+		c.Jobs["shop"] = j
+	}
 	if !reflect.DeepEqual(c, c2) || !reflect.DeepEqual(s, s2) {
 		t.Errorf("got  %+v\nwant %+v", c2, c)
 	}

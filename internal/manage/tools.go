@@ -43,7 +43,7 @@ func (m *Manager) MissingTools(ctx context.Context, kinds ...string) (out []Tool
 		if m.Eng.Runner.Look("rclone") != nil {
 			t.Command = m.installs("rclone")
 		} else {
-			t.Command = m.sudo(rcloneInstaller)
+			t.Command = m.sudo(m.rcloneScript())
 		}
 		out = append(out, t)
 	}
@@ -79,14 +79,32 @@ func (m *Manager) installs(name string) string {
 		command := p.install + pkg
 		// Red Hat has rclone only in EPEL.
 		if name == "rclone" && (p.program == "dnf" || p.program == "yum") {
-			command += " || " + rcloneInstaller
+			command += " || { " + m.rcloneScript() + "; }"
 		}
 		return m.sudo(command)
 	}
 	if name == "rclone" {
-		return m.sudo(rcloneInstaller)
+		return m.sudo(m.rcloneScript())
 	}
 	return ""
+}
+
+// rcloneScript also installs what that script needs itself.
+func (m *Manager) rcloneScript() string {
+	var need []string
+	for _, tool := range []string{"curl", "unzip"} {
+		if m.Eng.Runner.Look(tool) != nil {
+			need = append(need, tool)
+		}
+	}
+	if len(need) > 0 {
+		for _, p := range packagers {
+			if m.Eng.Runner.Look(p.program) == nil {
+				return p.install + strings.Join(need, " ") + " && " + rcloneInstaller
+			}
+		}
+	}
+	return rcloneInstaller
 }
 
 // sudo makes the command one that works for this user.
