@@ -130,9 +130,6 @@ func (e *Engine) pruneAfter(ctx context.Context, c config.Config, sec config.Sec
 	if e.IdentityChanged(c) {
 		return "this machine is not the one Snapback was set up on, so nothing was pruned; see: snapback server"
 	}
-	if e.prune == nil {
-		return ""
-	}
 	e.step("prune", "")
 	warning, err := e.prune(ctx, c, sec, job)
 	if err != nil {
@@ -285,13 +282,8 @@ func (b *backupRun) disk(ctx context.Context, dumps []dump, files []config.Sourc
 			need += treeSize(ctx, p, ex)
 		}
 	}
-	free, err := state.FreeBytes(b.work)
-	if err != nil {
+	if err := needSpace(filepath.Dir(b.work), need, "the backup"); err != nil {
 		return err
-	}
-	if need > free {
-		return fmt.Errorf("not enough disk space in %s: the backup needs %s, only %s are free",
-			filepath.Dir(b.work), bytesText(need), bytesText(free))
 	}
 	return ctx.Err()
 }

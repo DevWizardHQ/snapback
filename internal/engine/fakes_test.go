@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"crypto/md5"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -381,4 +382,10 @@ func jobOf(c *config.Config, f func(*config.Job)) {
 	j := c.Jobs["shop"]
 	f(&j)
 	c.Jobs["shop"] = j
+}
+
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return b
 }

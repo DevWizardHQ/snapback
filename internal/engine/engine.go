@@ -39,13 +39,15 @@ type Step struct {
 func New(p paths.Paths) (*Engine, error) {
 	red := runner.NewRedactor()
 	run := runner.New(red)
-	return &Engine{
+	e := &Engine{
 		Paths: p, Store: config.NewStore(p), Runner: run, Redactor: red, Now: time.Now,
 		OpenDB: func(c dbdump.Conn) (dbdump.Driver, error) { return dbdump.Open(c, run) },
 		OpenStorage: func(d config.Destination, k config.S3Keys) (storage.Store, error) {
 			return storage.Open(d, k, run)
 		},
-	}, nil
+	}
+	e.prune = e.pruneSaved
+	return e, nil
 }
 
 func (e *Engine) step(phase, item string) { e.progress(phase, item)(0, 0) }
